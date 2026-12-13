@@ -339,9 +339,18 @@ function GameShell({ session }: { session: ActivitySession }) {
     );
   }
 
+  const playerFrame = {
+    myRole: myPlayer?.role ?? undefined,
+    myFaction: myPlayer?.faction ?? undefined,
+    myName: myPlayer?.displayName,
+    myAvatarUrl: myPlayer?.avatarUrl,
+    dayNumber: currentPhase?.phaseNumber,
+  };
+  const phaseProps = { match, players, myPlayer, gameJwt, events };
+
   if (match.status === "night_resolve") {
     return (
-      <GameFrame status="night_resolve" myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber}>
+      <GameFrame status="night_resolve" {...playerFrame}>
         <StatusBlock
           title="밤의 결과를 정리 중..."
           detail="잠시 후 아침이 밝습니다."
@@ -360,24 +369,24 @@ function GameShell({ session }: { session: ActivitySession }) {
 
   if (match.status === "night_suspect") {
     return (
-      <GameFrame status="night_suspect" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber}>
-        <SuspicionPhase match={match} players={players} myPlayer={myPlayer} gameJwt={gameJwt} events={events} />
+      <GameFrame status="night_suspect" phaseEndsAt={phaseEndsAt} {...playerFrame}>
+        <SuspicionPhase {...phaseProps} />
       </GameFrame>
     );
   }
 
   if (match.status === "night_deduce") {
     return (
-      <GameFrame status="night_deduce" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber}>
-        <DeducePhase match={match} players={players} myPlayer={myPlayer} gameJwt={gameJwt} events={events} />
+      <GameFrame status="night_deduce" phaseEndsAt={phaseEndsAt} {...playerFrame}>
+        <DeducePhase {...phaseProps} />
       </GameFrame>
     );
   }
 
   if (match.status === "night") {
     return (
-      <GameFrame status="night" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber} hideStatusDock>
-        <NightPhase match={match} players={players} myPlayer={myPlayer} gameJwt={gameJwt} events={events} phaseEndsAt={phaseEndsAt} dayNumber={currentPhase?.phaseNumber} />
+      <GameFrame status="night" phaseEndsAt={phaseEndsAt} {...playerFrame} hideStatusDock>
+        <NightPhase {...phaseProps} phaseEndsAt={phaseEndsAt} dayNumber={currentPhase?.phaseNumber} />
       </GameFrame>
     );
   }
@@ -392,24 +401,24 @@ function GameShell({ session }: { session: ActivitySession }) {
 
   if (match.status === "day") {
     return (
-      <GameFrame status="day" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber} dayAdjust={myPlayer?.alive ? { matchId: match.id, gameJwt } : null}>
-        <DayPhase match={match} players={players} events={events} myPlayer={myPlayer} gameJwt={gameJwt} phaseEndsAt={phaseEndsAt} />
+      <GameFrame status="day" phaseEndsAt={phaseEndsAt} {...playerFrame} dayAdjust={myPlayer?.alive ? { matchId: match.id, gameJwt } : null}>
+        <DayPhase {...phaseProps} phaseEndsAt={phaseEndsAt} />
       </GameFrame>
     );
   }
 
   if (match.status === "vote") {
     return (
-      <GameFrame status="vote" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber}>
-        <VotePhase match={match} players={players} myPlayer={myPlayer} gameJwt={gameJwt} events={events} />
+      <GameFrame status="vote" phaseEndsAt={phaseEndsAt} {...playerFrame}>
+        <VotePhase {...phaseProps} />
       </GameFrame>
     );
   }
 
   if (match.status === "verdict") {
     return (
-      <GameFrame status="verdict" phaseEndsAt={phaseEndsAt} myRole={myPlayer?.role ?? undefined} myFaction={myPlayer?.faction ?? undefined} myName={myPlayer?.displayName} myAvatarUrl={myPlayer?.avatarUrl} dayNumber={currentPhase?.phaseNumber}>
-        <VerdictPhase match={match} players={players} myPlayer={myPlayer} gameJwt={gameJwt} events={events} />
+      <GameFrame status="verdict" phaseEndsAt={phaseEndsAt} {...playerFrame}>
+        <VerdictPhase {...phaseProps} />
       </GameFrame>
     );
   }

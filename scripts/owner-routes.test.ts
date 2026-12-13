@@ -62,3 +62,15 @@ test("owner filtering, consent, duplicate requests and non-disclosing failures",
   assert.equal(error.status, 503);
   assert.doesNotMatch(await error.text(), /internal-detail/);
 });
+
+test("invalid OAuth input never reaches Discord or echoes the code", async t => {
+  const { POST: exchange } = await import("../src/app/api/discord/token/route");
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw Error(); });
+  for (const data of [null, { code: "sensitive-code", activitySlug: "unknown" }, { code: 42, activitySlug: "weave" }]) {
+    const res = await exchange(request("POST", data));
+    assert.equal(res.status, 400);
+    assert.doesNotMatch(await res.text(), /sensitive-code/);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
