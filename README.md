@@ -2,38 +2,17 @@
 
 `muel-tree` is the Vercel-hosted landing page and Activity surface for Muel.
 
-## Landing Terms
+## Application routes
 
-- **Muel** — Bot
-- **Gomdori** — Game, operated as a `Discord <-> Toss` experience
-- **Weave** — Muel memory correction surface, operated as a `Discord <-> Toss` experience. Activity route: `/weave`
-- **Server** — Discord (live, invite: https://discord.gg/NdBHcbXpjh)
-- **Team** — updates and public-facing notices
+- `/` introduces Muel, subscriptions, Gomdori and Weave. Discord launch parameters route the matching Activity to its own page.
+- `/weave` is the authenticated personal inbox. `/weave/export` renders a local PDF of notes and received rolling papers.
+- `/game` runs Gomdori. The game server owns match state and player roles. `/game/preview` is a design workspace.
+- `/privacy` and `/terms` provide service information.
+- `/payment/success` and `/payment/fail` handle Toss return navigation.
 
-## Current Routes
+## Activity pattern
 
-- `/` — Muel landing page
-- `/weave` — Weave Activity for viewing and correcting what Muel remembers
-- `/force` — force-layout test surface
-- `/payment/success`, `/payment/fail` — Toss Payments return pages
-- `/api/dreams` — public graph data (content excluded, tag/keywords/emotions only)
-- `/api/dreams/submit` — authenticated Discord Activity write endpoint
-- `/api/discord/token` — Discord Activity OAuth token exchange
-- `/api/service-events` — shared service event log
-- `/api/dreams/me` — authenticated personal dream read endpoint (content included)
-- `/api/payments/confirm` — Toss Payments server confirmation (requires `TOSS_SECRET_KEY`)
-
-## Activity Pattern
-
-Each Discord Activity is a route in this repo served as an iframe inside Discord. Common logic (Discord SDK init, auth, error handling, service event logging) lives in `src/components/ActivityLayout.tsx`. Activity metadata is centralized in `src/config/activities.ts`.
-
-To add a new Activity: register it in `src/config/activities.ts`, add the matching server-only secret key in `src/config/activity-server.ts`, create a route folder (e.g. `src/app/game/page.tsx`), wrap content in `<ActivityLayout>`, add the `NEXT_PUBLIC_*_DISCORD_CLIENT_ID` and `*_DISCORD_CLIENT_SECRET` env vars, and register the route in the corresponding Discord Application's URL mapping.
-
-## Data Layer
-
-- **Supabase**: `dreams`, `dream_connections`, `service_events`, `sources`, `muel_profiles`, `muel_profile_identities`
-- Discord users are upserted into `muel_profiles` on first interaction via `upsertDiscordMuelProfile`
-- Weave memory, legacy dream rows, and service events reference `muel_profile_id` for cross-service identity
+Register metadata in `src/config/activities.ts` and server-only credentials in `src/config/activity-server.ts`. The shared layout handles Discord connection, retry and authentication. Only Gomdori subscribes to the participant list. Activity opens do not write user profiles. Personal APIs verify the bearer token on each request. See [the data flow](docs/supabase-data-flow.md) for the current hold and rollout dependencies.
 
 ## Service Registry
 
@@ -41,7 +20,7 @@ Public service names, labels, routes, statuses, CTA links, and operating models 
 
 ## Operations Docs
 
-- `docs/weave-operations.md` — Weave entry, memory correction UX, legacy dream save, and release checklist
+- `docs/weave-operations.md` — Weave entry and release checks
 - `docs/supabase-data-flow.md` — current Supabase tables and planned data flow
 
 ## Deployments
@@ -52,6 +31,8 @@ Public service names, labels, routes, statuses, CTA links, and operating models 
 ## Local Development
 
 ```bash
-npm install
+npm ci
+npm run lint
+npm run typecheck
 npm run dev
 ```

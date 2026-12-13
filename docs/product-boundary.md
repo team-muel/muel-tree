@@ -8,7 +8,7 @@ Muel is the platform and identity layer.
 
 - Main assistant and hub surface
 - Shared profile, memory, service event, and Supabase infrastructure
-- Weave and other Muel-native experiences
+- Weave personal records and other Muel-native experiences
 - Shared Activity layout, service registry, and deployment foundation
 - Shared launcher and utility surfaces where appropriate
 

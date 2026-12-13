@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { appFetch } from "@/lib/app-fetch";
 import { initDiscord, subscribeInstanceParticipants, getInstanceParticipants, type DiscordUser, type InstanceParticipant } from "@/lib/discord";
 import { ActivityBootScreen } from "@/components/ActivityBootScreen";
 import type { MuelActivity } from "@/config/activities";
@@ -24,6 +23,7 @@ export function ActivityLayout({ activity, children }: Props) {
   const [hasDiscordAuth, setHasDiscordAuth] = useState(false);
   const accessToken = useRef<string | null>(null);
   const activityContext = useRef<Record<string, string | null>>({});
+  const [attempt, retry] = useState(0);
   const [ready, setReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
   const [instanceParticipants, setInstanceParticipants] = useState<InstanceParticipant[]>([]);
@@ -40,41 +40,29 @@ export function ActivityLayout({ activity, children }: Props) {
           activityContext.current = session.context;
           setHasDiscordAuth(true);
 
-          getInstanceParticipants(activity.slug)
-            .then((participants) => {
-              if (!disposed) setInstanceParticipants(participants);
-            })
-            .catch(() => {});
+          if (activity.slug === "gomdori-mafia") {
+            getInstanceParticipants(activity.slug)
+              .then((participants) => {
+                if (!disposed) setInstanceParticipants(participants);
+              })
+              .catch(() => {});
 
-          unsubscribeParticipants = subscribeInstanceParticipants(
-            activity.slug,
-            (participants) => {
-              if (!disposed) setInstanceParticipants(participants);
-            },
-          );
-
-          appFetch("/api/service-events", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.accessToken}`,
-            },
-            body: JSON.stringify({
-              serviceSlug: activity.serviceSlug,
-              eventType: "opened",
-              route: activity.route,
-              context: session.context,
-            }),
-          }).catch(() => {});
+            unsubscribeParticipants = subscribeInstanceParticipants(
+              activity.slug,
+              (participants) => {
+                if (!disposed) setInstanceParticipants(participants);
+              },
+            );
+          }
         }
         if (session?.user) setDiscordUser(session.user);
         if (session && !session.accessToken && session.authError) {
           setInitError(session.authError);
         }
       })
-      .catch((e) => {
+      .catch(() => {
         if (!disposed) {
-          setInitError(e instanceof Error ? e.message : "Discord 연결 실패");
+          setInitError("Discord에 연결하지 못했어요. 네트워크를 확인해 주세요.");
         }
       })
       .finally(() => {
@@ -85,7 +73,7 @@ export function ActivityLayout({ activity, children }: Props) {
       disposed = true;
       unsubscribeParticipants?.();
     };
-  }, [activity.slug, activity.serviceSlug, activity.route]);
+  }, [activity.slug, attempt]);
 
   const session: ActivitySession = {
     discordUser,
@@ -96,7 +84,7 @@ export function ActivityLayout({ activity, children }: Props) {
   };
 
   return (
-    <div className="w-screen h-screen relative overflow-hidden">
+    <div className={activity.slug === "weave" ? "relative h-dvh w-full overflow-auto bg-[#100f19]" : "w-screen h-screen relative overflow-hidden"}>
       {/* Activity 전용 부트 화면(activities.boot — Gomdori = 키 아트), 미지정은 실타래 폴백. */}
       {!ready && (
         <div className="pointer-events-none absolute inset-0 z-10">
@@ -104,13 +92,15 @@ export function ActivityLayout({ activity, children }: Props) {
         </div>
       )}
 
-      {initError && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 bg-red-900/60 text-red-300 text-xs px-4 py-2 rounded-lg pointer-events-none max-w-xs text-center">
-          {initError}
+      {ready && (initError ? (
+        <div role="alert" className="flex h-full flex-col items-center justify-center gap-5 bg-[#100f19] px-6 text-center text-white">
+          <p>{initError}</p>
+          <button type="button" className="rounded-lg bg-white px-5 py-3 text-black"
+            onClick={() => { setInitError(null); setReady(false); retry(n => n + 1); }}>
+            다시 연결
+          </button>
         </div>
-      )}
-
-      {ready && children(session)}
+      ) : children(session))}
     </div>
   );
 }

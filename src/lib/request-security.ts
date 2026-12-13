@@ -51,6 +51,7 @@ export async function requireDiscordUser(req: NextRequest): Promise<
   const discordResponse = await fetch("https://discord.com/api/users/@me", {
     headers: { Authorization: `Bearer ${match[1]}` },
     cache: "no-store",
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!discordResponse.ok) {
@@ -65,7 +66,7 @@ export async function requireDiscordUser(req: NextRequest): Promise<
     username?: unknown;
     avatar?: unknown;
   };
-  if (typeof user.id !== "string") {
+  if (typeof user.id !== "string" || !/^\d{15,22}$/.test(user.id)) {
     return {
       ok: false,
       response: NextResponse.json({ error: "invalid discord user" }, { status: 401 }),

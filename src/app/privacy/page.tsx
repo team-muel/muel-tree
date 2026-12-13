@@ -2,28 +2,37 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "개인정보 처리방침 · Gomdori",
-  description: "Gomdori 마피아 Discord 액티비티 개인정보 처리방침",
+  title: "개인정보 처리방침 · Muel, Weave, Gomdori",
+  description: "Muel, Weave 및 Gomdori의 정보 처리와 내 기록 관리 방법",
 };
 
-const UPDATED = "2026년 6월 22일";
+const UPDATED = "2026년 12월 13일";
 const CONTACT = "fancy2794@gmail.com";
 
 export default function PrivacyPage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-20 text-ink">
       <p className="text-xs font-semibold uppercase tracking-widest text-ink/45">
-        Gomdori 마피아
+        Team Muel
       </p>
       <h1 className="mt-3 text-4xl font-bold">개인정보 처리방침</h1>
-      <p className="mt-2 text-sm text-ink/50">시행일: {UPDATED}</p>
+      <p className="mt-2 text-sm text-ink/50">마지막 수정일 {UPDATED}</p>
 
       <div className="mt-10 space-y-8 text-[15px] leading-relaxed text-ink/80">
-        <section>
+        <section aria-labelledby="muel">
+          <h2 id="muel" className="text-2xl font-bold text-ink">Muel과 Weave</h2>
+          <p className="mt-3">Discord에서 멘션, 답장, DM, !muel 또는 /muel로 직접 질문하면 현재 질문의 텍스트가 답변 생성을 위해 설정된 AI 제공자에게 전달될 수 있습니다. 질문에 민감한 내용이나 다른 사람의 개인정보를 넣지 마세요.</p>
+          <p className="mt-3">일반 서버의 자동 대화 분석과 장기 기억 생성, Weave의 서버 통계 및 자동 기억 교정은 중단했습니다. 운영자 전용 기록 보존 서버에서는 별도로 메시지와 첨부를 보관할 수 있습니다. 해당 서버에서는 /정책을 확인하세요.</p>
+          <p className="mt-3">Weave는 Discord 로그인으로 본인을 확인합니다. 직접 저장한 메모는 계정 ID와 함께 Supabase에 보관하며 /메모 또는 Weave에서 지울 수 있습니다. 받은 롤링페이퍼와 기존 꿈 기록도 본인 계정에서 확인할 수 있습니다. PDF에는 메모와 받은 글만 들어갑니다.</p>
+          <p className="mt-3">구독은 알림을 보낼 채널 또는 DM과 구독 대상을 저장합니다. /구독에서 해제할 수 있습니다. 봇은 Render에서, 웹은 Vercel에서 운영합니다.</p>
+          <p className="mt-3">기능 중단만으로 이전 기록이 삭제되지는 않습니다. 과거 자동 기억을 포함해 열람·정정·삭제를 요청하려면 <a className="underline" href={`mailto:${CONTACT}`}>{CONTACT}</a>로 서비스명과 요청 종류를 알려 주세요. 비밀번호와 인증 코드는 보내지 마세요.</p>
+        </section>
+        <section className="border-t border-ink/10 pt-8">
+          <h2 className="mb-3 text-2xl font-bold text-ink">Gomdori 마피아</h2>
           <p>
             Gomdori(이하 &quot;서비스&quot;)는 Discord 음성 채널에서 즐기는 마피아 추리 게임
             액티비티입니다. 본 방침은 서비스가 어떤 정보를 수집하고 어떻게 이용·보관하는지를
-            설명합니다. 서비스를 실행하면 본 방침에 동의하는 것으로 간주합니다.
+            설명합니다.
           </p>
         </section>
 
