@@ -13,10 +13,10 @@ function fmtDate(s: string | null): string {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
 }
 
-// 인쇄영역: html2canvas(jspdf.html)가 oklch(Tailwind v4)에서 깨지므로 인라인 hex 만 사용.
+
 function Card({ accent, label, content, date }: { accent: string; label: string; content: string; date: string }) {
   return (
-    <div style={{ borderLeft: `4px solid ${accent}`, background: "#ffffff", border: "1px solid #e7e7ee", borderLeftWidth: 4, borderLeftColor: accent, borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
+    <div style={{ background: "#ffffff", border: "1px solid #e7e7ee", borderLeftWidth: 4, borderLeftColor: accent, borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: accent }}>{label}</span>
         <span style={{ fontSize: 10, color: "#9a9aa6" }}>{date}</span>
@@ -27,6 +27,10 @@ function Card({ accent, label, content, date }: { accent: string; label: string;
 }
 
 export function WeaveExport({ session }: { session: ActivitySession }) {
+  return <AccountExport key={session.discordUser?.id} session={session} />;
+}
+
+function AccountExport({ session }: { session: ActivitySession }) {
   const { accessToken, hasDiscordAuth, discordUser } = session;
   const [memos, setMemos] = useState<Memo[]>([]);
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -65,26 +69,21 @@ export function WeaveExport({ session }: { session: ActivitySession }) {
   }, [authHeader, hasDiscordAuth, accessToken]);
 
   const downloadPdf = useCallback(async () => {
-    const el = document.getElementById("weave-export-root");
-    if (!el) return;
     setExporting(true);
+    setError(null);
     try {
-      const { jsPDF } = await import("jspdf");
-      const doc = new jsPDF({ unit: "pt", format: "a4" });
-      await doc.html(el, {
-        callback: (d) => d.save(`muel-weave-${new Date().toISOString().slice(0, 10)}.pdf`),
-        x: 20,
-        y: 20,
-        width: 555,
-        windowWidth: el.offsetWidth,
-        autoPaging: "text",
-      });
+      const { saveNotePdf } = await import("./note-pdf");
+      const entry = (n: Memo) => ({ content: n.content, date: fmtDate(n.created_at) });
+      await saveNotePdf(discordUser?.username ?? "나", [
+        { title: "받은 롤링페이퍼", color: "#5847a0", entries: papers.map(entry) },
+        { title: "내 메모", color: "#246962", entries: memos.map(entry) },
+      ]);
     } catch (e) {
       setError("PDF 생성 실패: " + (e instanceof Error ? e.message : String(e)));
     } finally {
       setExporting(false);
     }
-  }, []);
+  }, [discordUser?.username, memos, papers]);
 
   if (!hasDiscordAuth || !accessToken) {
     return <div style={{ padding: 24, color: "#9a9aa6" }}>로그인이 필요해요. Discord에서 열어줘.</div>;
@@ -108,9 +107,8 @@ export function WeaveExport({ session }: { session: ActivitySession }) {
       </div>
       {error ? <div style={{ color: "#d97170", fontSize: 12, marginBottom: 10 }}>{error}</div> : null}
 
-      <p className="mb-4 text-sm text-white/80">PDF에는 내 메모와 받은 롤링페이퍼가 담겨요. 공유 전 내용을 확인하세요.</p>
-      {/* 인쇄영역 — 흰 배경 + 인라인 hex (html2canvas 안전) */}
-      <div id="weave-export-root" style={{ width: "100%", maxWidth: 760, overflowWrap: "anywhere", background: "#ffffff", color: "#1c1c24", padding: 28, boxSizing: "border-box" }}>
+      <p className="mb-4 text-sm text-white/80">내 메모와 받은 롤링페이퍼를 이미지 형식의 PDF로 저장해요. 공유 전 내용을 확인하세요.</p>
+      <div style={{ width: "100%", maxWidth: 760, overflowWrap: "anywhere", background: "#ffffff", color: "#1c1c24", padding: 28, boxSizing: "border-box" }}>
         <div style={{ borderBottom: "2px solid #6b6bff", paddingBottom: 10, marginBottom: 16 }}>
           <div style={{ fontSize: 20, fontWeight: 800 }}>내 메모와 받은 롤링페이퍼</div>
           <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 2 }}>
