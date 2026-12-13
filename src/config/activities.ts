@@ -20,7 +20,7 @@ export const activities: MuelActivity[] = [
     name: "Weave",
     route: "/weave",
     serviceSlug: "weave",
-    description: "Muel이 기억하는 나와 우리를 확인하고 교정하는 Activity",
+    description: "직접 쓴 메모와 받은 롤링페이퍼를 모아 보는 개인 기록함",
     discordClientId: process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID,
   },
   {

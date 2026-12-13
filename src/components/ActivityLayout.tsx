@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { appFetch } from "@/lib/app-fetch";
 import { initDiscord, subscribeInstanceParticipants, getInstanceParticipants, type DiscordUser, type InstanceParticipant } from "@/lib/discord";
 import { ActivityBootScreen } from "@/components/ActivityBootScreen";
 import type { MuelActivity } from "@/config/activities";
@@ -40,32 +39,20 @@ export function ActivityLayout({ activity, children }: Props) {
           activityContext.current = session.context;
           setHasDiscordAuth(true);
 
-          getInstanceParticipants(activity.slug)
-            .then((participants) => {
-              if (!disposed) setInstanceParticipants(participants);
-            })
-            .catch(() => {});
+          if (activity.slug === "gomdori-mafia") {
+            getInstanceParticipants(activity.slug)
+              .then((participants) => {
+                if (!disposed) setInstanceParticipants(participants);
+              })
+              .catch(() => {});
 
-          unsubscribeParticipants = subscribeInstanceParticipants(
-            activity.slug,
-            (participants) => {
-              if (!disposed) setInstanceParticipants(participants);
-            },
-          );
-
-          appFetch("/api/service-events", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.accessToken}`,
-            },
-            body: JSON.stringify({
-              serviceSlug: activity.serviceSlug,
-              eventType: "opened",
-              route: activity.route,
-              context: session.context,
-            }),
-          }).catch(() => {});
+            unsubscribeParticipants = subscribeInstanceParticipants(
+              activity.slug,
+              (participants) => {
+                if (!disposed) setInstanceParticipants(participants);
+              },
+            );
+          }
         }
         if (session?.user) setDiscordUser(session.user);
         if (session && !session.accessToken && session.authError) {
@@ -85,7 +72,7 @@ export function ActivityLayout({ activity, children }: Props) {
       disposed = true;
       unsubscribeParticipants?.();
     };
-  }, [activity.slug, activity.serviceSlug, activity.route]);
+  }, [activity.slug]);
 
   const session: ActivitySession = {
     discordUser,
@@ -96,7 +83,7 @@ export function ActivityLayout({ activity, children }: Props) {
   };
 
   return (
-    <div className="w-screen h-screen relative overflow-hidden">
+    <div className={activity.slug === "weave" ? "relative h-dvh w-full overflow-auto bg-[#100f19]" : "w-screen h-screen relative overflow-hidden"}>
       {/* Activity 전용 부트 화면(activities.boot — Gomdori = 키 아트), 미지정은 실타래 폴백. */}
       {!ready && (
         <div className="pointer-events-none absolute inset-0 z-10">
