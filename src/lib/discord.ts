@@ -92,23 +92,18 @@ function getDiscordClientId(activitySlug: string): string | undefined {
   return getActivity(activitySlug)?.discordClientId;
 }
 
-function describeError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  if (err && typeof err === "object") {
-    const o = err as { message?: unknown; code?: unknown };
-    const parts: string[] = [];
-    if (o.code !== undefined) parts.push(`code=${String(o.code)}`);
-    if (typeof o.message === "string") parts.push(o.message);
-    if (parts.length) return parts.join(" ");
-    try { return JSON.stringify(err); } catch { return String(err); }
-  }
-  return String(err);
+// React can mount the Activity twice while the first SDK handshake is pending.
+const connecting = new Map<string, Promise<DiscordSession | null>>();
+
+export function initDiscord(slug: string): Promise<DiscordSession | null> {
+  const existing = connecting.get(slug);
+  if (existing) return existing;
+  const pending = connectDiscord(slug).finally(() => connecting.delete(slug));
+  connecting.set(slug, pending);
+  return pending;
 }
 
-export async function initDiscord(
-  activitySlug: string,
-): Promise<DiscordSession | null> {
+async function connectDiscord(activitySlug: string): Promise<DiscordSession | null> {
   restoreLaunchParamsToUrl();
   if (!isInsideDiscord()) return null;
   const cached = sessions.get(activitySlug);
@@ -140,25 +135,17 @@ export async function initDiscord(
     }
   }
 
-  // sdk.ready() resolves when Discord client sends the HANDSHAKE_REPLY.
-  // Without a timeout it hangs forever if the Activity URL mapping is
-  // misconfigured or the Discord client never responds — keeping the
-  // "불러오는 중..." overlay stuck. Fail fast instead.
-  await Promise.race([
-    sdk.ready(),
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () =>
-          reject(
-            new Error(
-              "Discord SDK 연결 시간 초과 (15초). " +
-                "Developer Portal → Activity → URL Mappings 설정을 확인하세요.",
-            ),
-          ),
-        15_000,
-      ),
-    ),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      sdk.ready(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Discord 연결 시간이 초과됐어요. 다시 시도해 주세요.")), 15_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 
   let user: DiscordUser | null = null;
   let accessToken: string | null = null;
@@ -185,10 +172,7 @@ export async function initDiscord(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, activitySlug }),
     });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      throw new Error(`token exchange failed (${res.status}): ${detail.slice(0, 200)}`);
-    }
+    if (!res.ok) throw new Error("token exchange failed");
     const { access_token } = await res.json();
     if (typeof access_token !== "string") {
       throw new Error("token exchange returned no access_token");
@@ -202,12 +186,13 @@ export async function initDiscord(
       username: auth.user.username,
       avatar: auth.user.avatar ?? null,
     };
-  } catch (err) {
-    authError = `[${step}] ${describeError(err)}`;
-    console.error("[gomdori] Discord auth failed at", step, err);
+  } catch {
+    accessToken = null;
+    authError = "Discord 인증을 마치지 못했어요. 다시 시도해 주세요.";
+    console.warn("[activity] Discord auth failed at", step);
   }
 
   const session = { sdk, user, accessToken, context, authError };
-  sessions.set(activitySlug, session);
+  if (user && accessToken) sessions.set(activitySlug, session);
   return session;
 }
