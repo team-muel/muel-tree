@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint && node scripts/canon-guard.mjs && npm run test:privacy",
+    "lint": "eslint --ext .js,.jsx,.ts,.tsx src && node scripts/canon-guard.mjs && npm run test:privacy",
     "test:privacy": "node --import tsx --test scripts/owner-routes.test.ts",
     "typecheck": "tsc --noEmit"
   },
