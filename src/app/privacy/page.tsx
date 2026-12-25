@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description: "Muel, Weave 및 Gomdori의 정보 처리와 내 기록 관리 방법",
 };
 
-const UPDATED = "2026년 12월 13일";
+const UPDATED = "2026년 12월 25일";
 const CONTACT = "fancy2794@gmail.com";
 
 export default function PrivacyPage() {
@@ -22,7 +22,7 @@ export default function PrivacyPage() {
         <section aria-labelledby="muel">
           <h2 id="muel" className="text-2xl font-bold text-ink">Muel과 Weave</h2>
           <p className="mt-3">Discord에서 멘션, 답장, DM, !muel 또는 /muel로 직접 질문하면 현재 질문의 텍스트가 답변 생성을 위해 설정된 AI 제공자에게 전달될 수 있습니다. 질문에 민감한 내용이나 다른 사람의 개인정보를 넣지 마세요.</p>
-          <p className="mt-3">일반 서버의 자동 대화 분석과 장기 기억 생성, Weave의 서버 통계 및 자동 기억 교정은 중단했습니다. 운영자 전용 기록 보존 서버에서는 별도로 메시지와 첨부를 보관할 수 있습니다. 해당 서버에서는 /정책을 확인하세요.</p>
+          <p className="mt-3">일반 서버의 자동 대화 분석과 장기 기억 생성, Weave의 서버 통계 및 자동 기억 교정은 중단했습니다. 운영자 전용 기록 보존 서버에서는 별도로 메시지와 첨부를 보관할 수 있습니다. 자세한 내용은 <Link href="/privacy/archive" className="underline">기록 보존 정책</Link>에서 확인하세요.</p>
           <p className="mt-3">Weave는 Discord 로그인으로 본인을 확인합니다. 직접 저장한 메모는 계정 ID와 함께 Supabase에 보관하며 /메모 또는 Weave에서 지울 수 있습니다. 받은 롤링페이퍼와 기존 꿈 기록도 본인 계정에서 확인할 수 있습니다. PDF에는 메모와 받은 글만 들어갑니다.</p>
           <p className="mt-3">구독은 알림을 보낼 채널 또는 DM과 구독 대상을 저장합니다. /구독에서 해제할 수 있습니다. 봇은 Render에서, 웹은 Vercel에서 운영합니다.</p>
           <p className="mt-3">기능 중단만으로 이전 기록이 삭제되지는 않습니다. 과거 자동 기억을 포함해 열람·정정·삭제를 요청하려면 <a className="underline" href={`mailto:${CONTACT}`}>{CONTACT}</a>로 서비스명과 요청 종류를 알려 주세요. 비밀번호와 인증 코드는 보내지 마세요.</p>
