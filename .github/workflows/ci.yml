@@ -19,7 +19,7 @@ jobs:
     name: lint + build
     uses: team-muel/.github/.github/workflows/reusable-node-quality.yml@main
     with:
-      node-version: '20'
+      node-version: '24'
       package-manager: npm
       install-command: npm ci
       test-command: npm run lint
