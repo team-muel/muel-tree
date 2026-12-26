@@ -10,7 +10,7 @@
  * - 교체 가능.
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { submitAction } from "@/lib/game/api";
 import { getGameSupabase } from "@/lib/game/client";
@@ -239,8 +239,12 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
   // 멀티타깃 능력의 누적 선택(actionType → 대상 userId 배열). 확정 버튼으로 한 번에 제출.
   const [multiSelected, setMultiSelected] = useState<Record<string, string[]>>({});
 
-  const [chatOpen, setChatOpen] = useState(false);
+  const chatOpen = useRef(false);
   const [circleUnread, setCircleUnread] = useState(0);
+  const handleChatOpenChange = useCallback((open: boolean) => {
+    chatOpen.current = open;
+    if (open) setCircleUnread(0);
+  }, []);
 
   // 하룻밤 1택(원문 "이변이 없으면 하룻밤에 능력 하나") — 서버 규칙(match-action
   // one_ability_per_night)을 선제 반영해 다른 카드의 버튼을 잠근다. 카드 단위는 도감
@@ -302,16 +306,12 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
     const channel = supabase.channel(`night-chat-unread-${match.id}`)
       .on("postgres_changes", { event: "INSERT", schema: "mafia", table: "match_chats", filter: `match_id=eq.${match.id}` }, (payload) => {
         const row = payload.new as { channel?: string };
-        if (cancelled || row.channel !== "demon_circle") return;
+        if (cancelled || chatOpen.current || row.channel !== "demon_circle") return;
         setCircleUnread((n) => n + 1);
       })
       .subscribe();
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [match.id, circleChat, gameJwt]);
-
-  useEffect(() => {
-    if (chatOpen) setCircleUnread(0);
-  }, [chatOpen]);
 
   useEffect(() => {
     if (!match.id || !gameJwt || !myPlayer?.userId) return;
@@ -749,7 +749,7 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
       />
 
       {demonChat ? (
-        <BottomSheet title="악마의 속삭임" badge={circleUnread} onOpenChange={setChatOpen}>
+        <BottomSheet title="악마의 속삭임" badge={circleUnread} onOpenChange={handleChatOpenChange}>
           <MatchChat
             matchId={match.id}
             gameJwt={gameJwt}

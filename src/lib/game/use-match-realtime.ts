@@ -30,11 +30,14 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
   const [events, setEvents] = useState<MatchEvent[]>([]);
   const [currentPhase, setCurrentPhase] = useState<MatchPhase | null>(null);
 
-  useEffect(() => {
+  // Scope local state to the active match before rendering the new match.
+  const [previousMatchId, setPreviousMatchId] = useState(matchId);
+  if (previousMatchId !== matchId) {
+    setPreviousMatchId(matchId);
     setPlayers([]);
     setEvents([]);
     setCurrentPhase(null);
-  }, [matchId]);
+  }
 
   useEffect(() => {
     if (!gameJwt || !matchId) return;

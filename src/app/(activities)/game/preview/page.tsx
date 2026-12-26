@@ -265,6 +265,8 @@ function PreviewSection({
   // 전환막 재생 — 실게임에선 status 변경 때 자동 발화하지만 여기선 박스별 status 가
   // 고정이라, 버튼으로 같은 연출을 재생해 검토한다(GameFrameBase → PhaseSweep demoTrigger).
   const [sweepNonce, setSweepNonce] = useState(0);
+  // A demo deadline is stable across renders and restarts on an explicit replay.
+  const [demoEndsAt, setDemoEndsAt] = useState(() => new Date(Date.now() + 90_000).toISOString());
   return (
     <section className="overflow-hidden rounded-lg border border-white/10 bg-black/30">
       <div className="border-b border-white/10 bg-white/[0.02] px-5 py-3">
@@ -274,7 +276,7 @@ function PreviewSection({
           <span className="text-xs text-white/40">— {detail}</span>
           <button
             type="button"
-            onClick={() => setSweepNonce((n) => n + 1)}
+            onClick={() => { setDemoEndsAt(new Date(Date.now() + 90_000).toISOString()); setSweepNonce((n) => n + 1); }}
             className="ml-auto rounded-full border border-white/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/75"
             title="페이즈 전환막(PhaseSweep) 재생"
           >
@@ -294,7 +296,7 @@ function PreviewSection({
         sweepNonce={sweepNonce}
         dock={{
           dayNumber: hideRole ? undefined : 2,
-          phaseEndsAt: toneKey === "day" ? new Date(Date.now() + 90_000).toISOString() : null,
+          phaseEndsAt: toneKey === "day" ? demoEndsAt : null,
           myRole: hideRole ? undefined : me.role ?? undefined,
           myFaction: me.faction ?? undefined,
           myName: me.displayName,

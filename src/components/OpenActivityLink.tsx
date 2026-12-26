@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { subscribeBrowserLocation, serverEmptyLocation, getActivitySearch } from "@/lib/browser-location";
 
 type Props = {
   href: string;
@@ -21,14 +22,7 @@ type Props = {
  * params after hydration lets them survive the hand-off so the Activity boots.
  */
 export function OpenActivityLink({ href, className, children }: Props) {
-  const [search, setSearch] = useState("");
-
-  useEffect(() => {
-    const s = window.location.search;
-    if (s && (s.includes("frame_id") || s.includes("instance_id"))) {
-      setSearch(s);
-    }
-  }, []);
+  const search = useSyncExternalStore(subscribeBrowserLocation, getActivitySearch, serverEmptyLocation);
 
   return (
     <Link href={`${href}${search}`} className={className} prefetch={false}>

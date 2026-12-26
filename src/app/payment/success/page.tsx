@@ -3,31 +3,24 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { parsePaymentQuery } from "@/lib/react19-lifecycle";
 
 type ConfirmState = "confirming" | "success" | "error";
 
 function PaymentSuccessContent() {
   const searchParams = useSearchParams();
-  const [state, setState] = useState<ConfirmState>("confirming");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const queryKey = searchParams.toString();
+  const validation = parsePaymentQuery(searchParams);
+  const [result, setResult] = useState<{ queryKey: string; state: "success" | "error"; errorMsg: string | null } | null>(null);
+  const matching = result?.queryKey === queryKey ? result : null;
+  const state: ConfirmState = validation.ok ? matching?.state ?? "confirming" : "error";
+  const errorMsg = validation.ok ? matching?.errorMsg ?? null : validation.error;
 
   useEffect(() => {
-    const paymentKey = searchParams.get("paymentKey");
-    const orderId = searchParams.get("orderId");
-    const amountStr = searchParams.get("amount");
-
-    if (!paymentKey || !orderId || !amountStr) {
-      setState("error");
-      setErrorMsg("결제 정보가 올바르지 않습니다.");
-      return;
-    }
-
-    const amount = Number(amountStr);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setState("error");
-      setErrorMsg("결제 금액이 올바르지 않습니다.");
-      return;
-    }
+    const data = parsePaymentQuery(searchParams);
+    if (!data.ok) return;
+    let active = true;
+    const { paymentKey, orderId, amount } = data;
 
     fetch("/api/payments/confirm", {
       method: "POST",
@@ -35,19 +28,21 @@ function PaymentSuccessContent() {
       body: JSON.stringify({ paymentKey, orderId, amount }),
     })
       .then(async (res) => {
-        const data = await res.json();
-        if (res.ok && data.ok) {
-          setState("success");
+        const body = await res.json();
+        if (!active) return;
+        if (res.ok && body.ok) {
+          setResult({ queryKey, state: "success", errorMsg: null });
         } else {
-          setState("error");
-          setErrorMsg(data.error ?? "결제 승인에 실패했습니다.");
+          setResult({ queryKey, state: "error", errorMsg: body.error ?? "결제 승인에 실패했습니다." });
         }
       })
       .catch(() => {
-        setState("error");
-        setErrorMsg("서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.");
+        if (active) setResult({ queryKey, state: "error", errorMsg: "서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요." });
       });
-  }, [searchParams]);
+
+    // Do not display an older confirmation result after query change or unmount.
+    return () => { active = false; };
+  }, [queryKey, searchParams]);
 
   return (
     <main className="min-h-screen bg-[#070712] flex flex-col items-center justify-center gap-3">

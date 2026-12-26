@@ -9,7 +9,8 @@
  * pointer-events 없음: 무대 조작을 막지 않는다. reduced-motion 은 globals 에서 즉시 소멸.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { initialSweep, advanceSweep } from "@/lib/react19-lifecycle";
 
 const SWEEP_COPY: Record<string, { label: string; sub?: string; tone: "night" | "dawn" | "ember" }> = {
   role_assign: { label: "직업 배정", sub: "운명이 내려옵니다", tone: "night" },
@@ -44,28 +45,11 @@ export function PhaseSweep({
    */
   demoTrigger?: number;
 }) {
-  const prev = useRef<string | null>(null);
-  const [sweep, setSweep] = useState<{ key: number; status: string } | null>(null);
-
-  useEffect(() => {
-    if (prev.current === null) {
-      prev.current = status; // 첫 마운트 — 전환 아님
-      return;
-    }
-    if (prev.current === status) return;
-    prev.current = status;
-    if (!SWEEP_COPY[status]) return;
-    setSweep({ key: Date.now(), status });
-  }, [status]);
-
-  useEffect(() => {
-    if (!demoTrigger) return; // 0/undefined = 재생 안 함
-    if (!SWEEP_COPY[status]) return;
-    setSweep({ key: Date.now(), status });
-    // status 는 재생 시점의 값만 쓰면 된다 — trigger 에만 반응.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoTrigger]);
-
+  const [transition, setTransition] = useState(() => initialSweep(status, demoTrigger, Boolean(SWEEP_COPY[status])));
+  if (transition.status !== status || transition.demoTrigger !== demoTrigger) {
+    setTransition(advanceSweep(transition, status, demoTrigger, Boolean(SWEEP_COPY[status])));
+  }
+  const sweep = transition.sweep;
   if (!sweep) return null;
   const copy = SWEEP_COPY[sweep.status];
   if (!copy) return null;
@@ -74,7 +58,7 @@ export function PhaseSweep({
     <div
       key={sweep.key}
       aria-hidden="true"
-      onAnimationEnd={() => setSweep(null)}
+      onAnimationEnd={() => setTransition(current => current.sweep?.key === sweep.key ? { ...current, sweep: null } : current)}
       className={`gomdori-phase-sweep pointer-events-none ${embedded ? "absolute" : "fixed"} inset-0 z-50 flex items-center justify-center ${TONE_BG[copy.tone]}`}
     >
       <div className="gomdori-sweep-label text-center">

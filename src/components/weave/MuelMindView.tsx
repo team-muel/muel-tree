@@ -16,6 +16,9 @@ const panels = {
 
 export function MuelMindView({ session }: { session: ActivitySession }) {
   const [panel, select] = useState<Panel>("memos");
+  // Remount record-local state on a credential change without exposing the token in the key.
+  const [scope, setScope] = useState({ token: session.accessToken, revision: 0 });
+  if (scope.token !== session.accessToken) setScope({ token: session.accessToken, revision: scope.revision + 1 });
   if (!session.hasDiscordAuth || !session.accessToken) {
     return <main className="mx-auto max-w-xl px-6 py-20 text-white">
       <h1 className="text-3xl font-bold">Weave</h1>
@@ -36,7 +39,7 @@ export function MuelMindView({ session }: { session: ActivitySession }) {
       {(Object.keys(panels) as Panel[]).map(k => <button key={k} aria-pressed={k === panel} onClick={() => select(k)}
         className="rounded-full border border-white/20 px-4 py-2 text-sm aria-pressed:bg-[#d5cbff] aria-pressed:text-[#201933]">{panels[k].label}</button>)}
     </nav>
-    <RecordList key={panel + session.discordUser?.id} token={session.accessToken} panel={panel} />
+    <RecordList key={`${panel}:${session.discordUser?.id ?? ""}:${scope.revision}`} token={session.accessToken} panel={panel} />
   </main>;
 }
 
@@ -51,8 +54,6 @@ function RecordList({ token, panel }: { token: string; panel: Panel }) {
   const { url, empty } = panels[panel];
   useEffect(() => {
     const abort = new AbortController();
-    setLoading(true);
-    setFailed(false);
     (async () => {
       const res = await appFetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal, cache: "no-store" });
       const data = await res.json();
@@ -83,7 +84,7 @@ function RecordList({ token, panel }: { token: string; panel: Panel }) {
     } finally { setRemoving(false); }
   }
   if (loading) return <p role="status">기록을 불러오는 중…</p>;
-  if (failed) return <p role="alert">기록을 불러오지 못했어요. <button className="underline" onClick={() => refresh(n => n + 1)}>다시 시도</button></p>;
+  if (failed) return <p role="alert">기록을 불러오지 못했어요. <button className="underline" onClick={() => { setLoading(true); setFailed(false); refresh(n => n + 1); }}>다시 시도</button></p>;
   return <>
     {panel === "memos" && <MemoForm token={token} onSaved={note => {
       setNotes(rows => [note, ...rows.filter(n => n.id !== note.id)]);

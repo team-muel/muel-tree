@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSecondClock } from "@/lib/second-clock";
 
 /**
  * 페이즈 잔여 시간 카운트다운.
@@ -17,16 +17,8 @@ export function PhaseTimer({
   label?: string;
 }) {
   const target = expectedEndedAt ? Date.parse(expectedEndedAt) : NaN;
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (Number.isNaN(target)) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [target]);
-
-  if (Number.isNaN(target)) return null;
+  const now = useSecondClock(Number.isFinite(target));
+  if (Number.isNaN(target) || now === null) return null;
 
   const left = Math.max(0, Math.ceil((target - now) / 1000));
   const mm = Math.floor(left / 60);

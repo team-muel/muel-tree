@@ -8,7 +8,9 @@
  * 새로고침에도 살아남는다. 서버 집계(추리 정확도)는 후속 트랜치.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { readStorage, subscribeStorage, serverEmptyStorage, writeStorage } from "@/lib/browser-storage";
+import { parseStoredMap } from "@/lib/react19-lifecycle";
 
 export type InspectGuess = {
   /** 추측 진영: "angel" | "demon" | "neutral" | "" (미정). */
@@ -24,42 +26,38 @@ function keyFor(matchId?: string | null): string {
   return `gomdori:inspect:${matchId ?? "preview"}`;
 }
 
-function read(matchId?: string | null): InspectGuessMap {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(keyFor(matchId));
-    return raw ? (JSON.parse(raw) as InspectGuessMap) : {};
-  } catch {
-    return {};
-  }
-}
+
 
 /** matchId 범위의 추측 맵 + 저장기. localStorage 백엔드(없으면 메모리). */
 export function useInspectGuesses(matchId?: string | null, enabled = true) {
-  const [guesses, setGuesses] = useState<InspectGuessMap>({});
+  const key = keyFor(matchId);
+  const getSnapshot = useCallback(() => enabled ? readStorage(key) : null, [enabled, key]);
+  const raw = useSyncExternalStore(subscribeStorage, getSnapshot, serverEmptyStorage);
+  const persisted = useMemo(() => parseStoredMap<InspectGuess>(raw), [raw]);
+  const [scope, setScope] = useState({ key, enabled, revision: 0 });
+  const fallbackRef = useRef<{ revision: number; data: InspectGuessMap } | null>(null);
+  const [fallback, setFallback] = useState<{ revision: number; data: InspectGuessMap } | null>(null);
+  if (scope.key !== key || scope.enabled !== enabled) {
+    setScope({ key, enabled, revision: scope.revision + 1 });
+    setFallback(null);
+  }
+  const guesses = enabled ? (fallback?.revision === scope.revision ? fallback.data : persisted) : {};
 
-  // 마운트/매치변경 시 로드.
-  useEffect(() => {
-    setGuesses(enabled ? read(matchId) : {});
-  }, [enabled, matchId]);
-
-  const save = useCallback(
-    (userId: string, guess: InspectGuess) => {
-      if (!enabled) return;
-      setGuesses((prev) => {
-        const next = { ...prev, [userId]: guess };
-        if (typeof window !== "undefined") {
-          try {
-            window.localStorage.setItem(keyFor(matchId), JSON.stringify(next));
-          } catch {
-            // 저장 실패(프라이빗 모드 등) — 메모리 상태만 유지.
-          }
-        }
-        return next;
-      });
-    },
-    [enabled, matchId],
-  );
+  const save = useCallback((userId: string, guess: InspectGuess) => {
+    if (!enabled) return;
+    const current = fallbackRef.current?.revision === scope.revision
+      ? fallbackRef.current.data : parseStoredMap<InspectGuess>(readStorage(key));
+    const next = { ...current, [userId]: guess };
+    // Storage writes are event effects, never an impure state updater.
+    if (writeStorage(key, JSON.stringify(next))) {
+      fallbackRef.current = null;
+      setFallback(null);
+    } else {
+      const scoped = { revision: scope.revision, data: next };
+      fallbackRef.current = scoped;
+      setFallback(scoped);
+    }
+  }, [enabled, key, scope.revision]);
 
   return { guesses, save };
 }

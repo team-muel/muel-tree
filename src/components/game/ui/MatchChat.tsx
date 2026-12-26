@@ -94,11 +94,10 @@ export function MatchChat({
   // 프리뷰 다중 마운트) 동시에 뜨면 두 번째가 이미 subscribe() 된 채널에 .on() 을
   // 걸다 "cannot add postgres_changes callbacks after subscribe()" 로 죽었다.
   // 인스턴스 고유 id 로 토픽을 분리해 충돌을 없앤다.
-  const topicIdRef = useRef<string>("");
-  if (!topicIdRef.current) {
+  const [topicId] = useState(() => {
     const scope = channels && channels.length > 0 ? channels.join("_") : "all";
-    topicIdRef.current = `${scope}-${Math.random().toString(36).slice(2, 10)}`;
-  }
+    return `${scope}-${Math.random().toString(36).slice(2, 10)}`;
+  });
   // 채팅 아바타 클릭 → 정체 추측 시트(토큰과 같은 localStorage 저장소).
   const { guesses, save } = useInspectGuesses(matchId);
   const [inspectId, setInspectId] = useState<string | null>(null);
@@ -124,7 +123,7 @@ export function MatchChat({
       });
 
     const channel = supabase
-      .channel(`match-chat-${matchId}-${topicIdRef.current}`)
+      .channel(`match-chat-${matchId}-${topicId}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "mafia", table: "match_chats", filter: `match_id=eq.${matchId}` },
@@ -141,7 +140,7 @@ export function MatchChat({
     };
     // channels 는 마운트 시 고정(페이즈별 호출부가 리터럴 전달) — 재구독 불필요.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId, gameJwt]);
+  }, [matchId, gameJwt, topicId]);
 
   useEffect(() => {
     const el = scrollRef.current;
