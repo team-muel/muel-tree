@@ -24,4 +24,5 @@ jobs:
       install-command: npm ci
       test-command: npm run lint
       # Placeholder public env; no secrets are needed to compile.
-      build-command: NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key npm run build
+      # Run the independent TypeScript check after Next writes its generated types.
+      build-command: NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key npm run build && npm run typecheck
