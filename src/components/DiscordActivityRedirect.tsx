@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { activities, type MuelActivity } from "@/config/activities";
+import { activities } from "@/config/activities";
 import { ActivityBootScreen } from "@/components/ActivityBootScreen";
 import { isInsideDiscord } from "@/lib/discord-launch";
+import { subscribeBrowserLocation, serverEmptyLocation } from "@/lib/browser-location";
+
+function getDiscordAppId() {
+  return typeof window !== "undefined" && isInsideDiscord() ? window.location.hostname.split(".")[0] : "";
+}
 
 /**
  * Discord Activity 를 자기 라우트로 바로 진입시킨다.
@@ -25,20 +30,13 @@ import { isInsideDiscord } from "@/lib/discord-launch";
 export function DiscordActivityRedirect() {
   const router = useRouter();
   const pathname = usePathname();
-  // 어떤 Activity 로 가는지 기억해 그 Activity 의 부트 화면(키 아트)을 띄운다.
-  const [redirectTarget, setRedirectTarget] = useState<MuelActivity | null>(null);
+  const appId = useSyncExternalStore(subscribeBrowserLocation, getDiscordAppId, serverEmptyLocation);
+  const redirectTarget = pathname === "/" ? activities.find((a) => a.discordClientId && a.discordClientId === appId) : undefined;
 
   useEffect(() => {
-    if (pathname !== "/") return;
-    if (!isInsideDiscord()) return;
-
-    const appId = window.location.hostname.split(".")[0];
-    const target = activities.find((a) => a.discordClientId && a.discordClientId === appId);
-    if (!target) return;
-
-    setRedirectTarget(target);
-    router.replace(`${target.route}${window.location.search}${window.location.hash}`);
-  }, [pathname, router]);
+    if (!redirectTarget) return;
+    router.replace(`${redirectTarget.route}${window.location.search}${window.location.hash}`);
+  }, [redirectTarget, router]);
 
   if (!redirectTarget) return null;
 

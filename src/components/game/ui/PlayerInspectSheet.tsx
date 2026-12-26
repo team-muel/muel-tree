@@ -8,7 +8,7 @@
  * 추측해 입력·저장. 저장은 로컬(useInspectGuesses, matchId 범위 localStorage).
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ASSIGNABLE_ROLE_IDS, FACTION_LABELS, GOMDORI_ROLES } from "@/config/gomdori-roles";
 import { SettingsSheet } from "@/components/game/ui/SettingsSheet";
 import type { InspectGuess } from "@/lib/game/inspect";
@@ -43,14 +43,19 @@ export function PlayerInspectSheet({
   const [role, setRole] = useState(initial?.role ?? "");
   const [memo, setMemo] = useState(initial?.memo ?? "");
 
-  // 대상이 바뀌어 열릴 때 그 대상의 기존 추측으로 동기화.
-  useEffect(() => {
+  // Reset only on the same open/initial-input transitions, before committing the sheet.
+  const [previous, setPrevious] = useState({
+    open, faction: initial?.faction, role: initial?.role, memo: initial?.memo,
+  });
+  if (previous.open !== open || previous.faction !== initial?.faction ||
+      previous.role !== initial?.role || previous.memo !== initial?.memo) {
+    setPrevious({ open, faction: initial?.faction, role: initial?.role, memo: initial?.memo });
     if (open) {
       setFaction(initial?.faction ?? "");
       setRole(initial?.role ?? "");
       setMemo(initial?.memo ?? "");
     }
-  }, [open, initial?.faction, initial?.role, initial?.memo]);
+  }
 
   return (
     <SettingsSheet open={open} onClose={onClose} title={`${name} — 정체 추측`}>

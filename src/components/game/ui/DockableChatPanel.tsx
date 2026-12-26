@@ -7,9 +7,10 @@
  * Events 로 처리(touch-action:none 으로 드래그 중 스크롤 방지). 접기/펼치기 지원.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 
-type Pos = { x: number; y: number };
+import { readStorage, subscribeStorage, serverEmptyStorage } from "@/lib/browser-storage";
+import { parseStoredPosition, type Position as Pos } from "@/lib/react19-lifecycle";
 
 const MARGIN = 8;
 const FALLBACK_W = 320;
@@ -29,26 +30,13 @@ export function DockableChatPanel({
   const key = `gomdori:chatpos:${matchId ?? "preview"}`;
   const [open, setOpen] = useState(defaultOpen);
   // null = 아직 옮긴 적 없음(기본 위치: 하단 중앙). 좌표가 있으면 그 자리에 고정.
-  const [pos, setPos] = useState<Pos | null>(null);
+  const [override, setOverride] = useState<{ key: string; position: Pos } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const dragOffset = useRef<{ dx: number; dy: number } | null>(null);
-  const latestPos = useRef<Pos | null>(null);
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (raw) {
-        const p = JSON.parse(raw) as Partial<Pos>;
-        if (typeof p?.x === "number" && typeof p?.y === "number") {
-          const next = { x: p.x, y: p.y };
-          setPos(next);
-          latestPos.current = next;
-        }
-      }
-    } catch {
-      /* 무시 */
-    }
-  }, [key]);
+  const latestPos = useRef<{ key: string; position: Pos } | null>(null);
+  const getSnapshot = useCallback(() => readStorage(key), [key]);
+  const raw = useSyncExternalStore(subscribeStorage, getSnapshot, serverEmptyStorage);
+  const pos = override?.key === key ? override.position : parseStoredPosition(raw);
 
   const clampToViewport = useCallback((x: number, y: number): Pos => {
     const el = panelRef.current;
@@ -78,15 +66,15 @@ export function DockableChatPanel({
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragOffset.current) return;
     const next = clampToViewport(e.clientX - dragOffset.current.dx, e.clientY - dragOffset.current.dy);
-    latestPos.current = next;
-    setPos(next);
+    latestPos.current = { key, position: next };
+    setOverride({ key, position: next });
   };
 
   const endDrag = () => {
     if (!dragOffset.current) return;
     dragOffset.current = null;
     try {
-      if (latestPos.current) window.localStorage.setItem(key, JSON.stringify(latestPos.current));
+      if (latestPos.current?.key === key) window.localStorage.setItem(key, JSON.stringify(latestPos.current.position));
     } catch {
       /* 무시 */
     }

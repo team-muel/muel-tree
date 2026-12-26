@@ -22,7 +22,7 @@ jobs:
       node-version: '24'
       package-manager: npm
       install-command: npm ci
-      test-command: npm run lint
+      test-command: npm run lint && node --import tsx --test scripts/react19-lifecycle.test.ts
       # Placeholder public env; no secrets are needed to compile.
       # Run the independent TypeScript check after Next writes its generated types.
       build-command: NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key npm run build && npm run typecheck

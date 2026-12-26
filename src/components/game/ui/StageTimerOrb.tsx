@@ -12,7 +12,8 @@
  * 위치는 rAF 로 transform 에 직접 써서 리렌더 없이 움직인다.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useSecondClock } from "@/lib/second-clock";
 
 const SIZE = 62;
 
@@ -29,19 +30,10 @@ export function StageTimerOrb({ endsAt }: { endsAt?: string | null }) {
   const bounds = useRef({ w: 0, h: 0 });
   const drag = useRef<{ active: boolean; lastX: number; lastY: number; moved: number } | null>(null);
   const rafId = useRef(0);
-  const [label, setLabel] = useState("");
-
-  // 남은 시간 라벨 — 1초마다. 물리와 분리(리렌더는 텍스트만).
-  useEffect(() => {
-    if (!endsAt) {
-      setLabel("");
-      return;
-    }
-    const tick = () => setLabel(fmt(new Date(endsAt).getTime() - Date.now()));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [endsAt]);
+  // Clock is an external subscription; derive the label from the current deadline.
+  const target = endsAt ? Date.parse(endsAt) : NaN;
+  const now = useSecondClock(Number.isFinite(target));
+  const label = Number.isFinite(target) && now !== null ? fmt(target - now) : "";
 
   // 물리 루프.
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { initDiscord, subscribeInstanceParticipants, getInstanceParticipants, type DiscordUser, type InstanceParticipant } from "@/lib/discord";
 import { ActivityBootScreen } from "@/components/ActivityBootScreen";
 import type { MuelActivity } from "@/config/activities";
@@ -21,8 +21,7 @@ type Props = {
 export function ActivityLayout({ activity, children }: Props) {
   const [discordUser, setDiscordUser] = useState<DiscordUser | null>(null);
   const [hasDiscordAuth, setHasDiscordAuth] = useState(false);
-  const accessToken = useRef<string | null>(null);
-  const activityContext = useRef<Record<string, string | null>>({});
+  const [auth, setAuth] = useState<{ accessToken: string | null; context: Record<string, string | null> }>({ accessToken: null, context: {} });
   const [attempt, retry] = useState(0);
   const [ready, setReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
@@ -36,8 +35,7 @@ export function ActivityLayout({ activity, children }: Props) {
         if (disposed) return;
 
         if (session?.accessToken) {
-          accessToken.current = session.accessToken;
-          activityContext.current = session.context;
+          setAuth({ accessToken: session.accessToken, context: session.context });
           setHasDiscordAuth(true);
 
           if (activity.slug === "gomdori-mafia") {
@@ -78,8 +76,8 @@ export function ActivityLayout({ activity, children }: Props) {
   const session: ActivitySession = {
     discordUser,
     hasDiscordAuth,
-    accessToken: accessToken.current,
-    activityContext: activityContext.current,
+    accessToken: auth.accessToken,
+    activityContext: auth.context,
     instanceParticipants,
   };
 

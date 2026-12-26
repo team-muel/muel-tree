@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { initialShake, advanceShake } from "@/lib/react19-lifecycle";
 import type { Mood } from "@/config/design-tokens";
 import { STATUS_EFFECTS } from "@/config/status-effects";
 
@@ -129,24 +130,19 @@ export function PlayerToken({
   const DRAG_THRESHOLD = 6;
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
-  const [shake, setShake] = useState(false);
+  const [motion, setMotion] = useState(() => initialShake(votedStamp, suspicionStamp, ready));
+  if (motion.voted !== votedStamp || motion.suspicion !== suspicionStamp || motion.ready !== ready) {
+    setMotion(advanceShake(motion, votedStamp, suspicionStamp, ready));
+  }
+  const shake = motion.active;
   useEffect(() => {
-    if (votedStamp || suspicionStamp) {
-      setShake(true);
-      const timer = setTimeout(() => setShake(false), 400);
-      return () => clearTimeout(timer);
-    }
-  }, [votedStamp, suspicionStamp]);
-
-  const prevReady = useRef(ready);
-  useEffect(() => {
-    if (ready && !prevReady.current) {
-      setShake(true);
-      const timer = setTimeout(() => setShake(false), 400);
-      return () => clearTimeout(timer);
-    }
-    prevReady.current = ready;
-  }, [ready]);
+    if (!shake) return;
+    const revision = motion.revision;
+    const timer = setTimeout(() => setMotion(current =>
+      current.revision === revision ? { ...current, active: false } : current
+    ), 400);
+    return () => clearTimeout(timer);
+  }, [shake, motion.revision]);
   const press = useRef<{ x: number; y: number; base: { x: number; y: number }; moved: boolean; drag: boolean } | null>(null);
   const longTimer = useRef<number | null>(null);
   const consumed = useRef(false); // 이번 포인터에서 click 을 막을지

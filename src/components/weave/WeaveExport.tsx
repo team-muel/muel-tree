@@ -27,7 +27,12 @@ function Card({ accent, label, content, date }: { accent: string; label: string;
 }
 
 export function WeaveExport({ session }: { session: ActivitySession }) {
-  return <AccountExport key={session.discordUser?.id} session={session} />;
+  // Per-credential lifetime prevents an in-flight export response becoming a new session record.
+  const [scope, setScope] = useState({ token: session.accessToken, authed: session.hasDiscordAuth, revision: 0 });
+  if (scope.token !== session.accessToken || scope.authed !== session.hasDiscordAuth) {
+    setScope({ token: session.accessToken, authed: session.hasDiscordAuth, revision: scope.revision + 1 });
+  }
+  return <AccountExport key={`${session.discordUser?.id ?? ""}:${scope.revision}`} session={session} />;
 }
 
 function AccountExport({ session }: { session: ActivitySession }) {
@@ -44,10 +49,7 @@ function AccountExport({ session }: { session: ActivitySession }) {
   );
 
   useEffect(() => {
-    if (!hasDiscordAuth || !accessToken) {
-      setLoading(false);
-      return;
-    }
+    if (!hasDiscordAuth || !accessToken) return;
     let alive = true;
     (async () => {
       try {
