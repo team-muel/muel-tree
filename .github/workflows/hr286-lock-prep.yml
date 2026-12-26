@@ -14,6 +14,7 @@ jobs:
       package-manager: npm
       install-command: |
         cp package-lock.json /tmp/muel-tree-lock.before.json
+        rm package-lock.json
         npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       test-command: |
         node --input-type=commonjs <<'NODE'
@@ -34,5 +35,5 @@ jobs:
         console.log('LOCKPATCH_DONE');
         NODE
         git diff --stat -- package-lock.json
-        git grep -n -E '@react-three/(fiber|drei)|from ["\x27]three' -- src || true
+        git grep -n -E '@react-three/(fiber|drei)|from .*three' -- src || true
       build-command: ''
