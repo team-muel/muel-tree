@@ -1,0 +1,37 @@
+# Temporary branch-only lock generation; removed before opening the stage PR.
+name: HR286 Next 15 lint lock preparation
+on:
+  push:
+    branches:
+      - hr286/next15-eslint-flat-20261227
+permissions:
+  contents: read
+jobs:
+  lock:
+    uses: team-muel/.github/.github/workflows/reusable-node-quality.yml@main
+    with:
+      node-version: '20'
+      package-manager: npm
+      install-command: |
+        cp package-lock.json /tmp/muel-tree-lock.before.json
+        npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      test-command: |
+        node --input-type=commonjs <<'NODE'
+        const fs = require('node:fs');
+        const crypto = require('node:crypto');
+        const raw = fs.readFileSync('package-lock.json', 'utf8');
+        const old = JSON.parse(fs.readFileSync('/tmp/muel-tree-lock.before.json', 'utf8'));
+        const next = JSON.parse(raw);
+        const changes = {};
+        for (const [key,value] of Object.entries(next.packages)) {
+          if (JSON.stringify(old.packages[key]) !== JSON.stringify(value)) changes[key] = value;
+        }
+        const removed = Object.keys(old.packages).filter(k => !(k in next.packages));
+        const meta = Object.fromEntries(Object.entries(next).filter(([key]) => key !== 'packages'));
+        const payload = Buffer.from(JSON.stringify({meta,changes,removed,order:Object.keys(next.packages),sha256:crypto.createHash('sha256').update(raw).digest('hex'),bytes:Buffer.byteLength(raw),newline:raw.endsWith('\n'),crlf:raw.includes('\r\n')})).toString('base64');
+        console.log('LOCKPATCH_LENGTH:'+payload.length);
+        for(let i=0;i<payload.length;i+=3000) console.log('LOCKPATCH_'+String(i/3000).padStart(4,'0')+':'+payload.slice(i,i+3000));
+        console.log('LOCKPATCH_DONE');
+        NODE
+        git diff --stat -- package-lock.json
+      build-command: ''
