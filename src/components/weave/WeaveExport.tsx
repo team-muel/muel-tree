@@ -68,13 +68,15 @@ function AccountExport({ session }: { session: ActivitySession }) {
     };
   }, [authHeader, hasDiscordAuth, accessToken]);
 
+  // Capture the same scalar used by the memo dependencies, not the entire session user.
+  const username = discordUser?.username;
   const downloadPdf = useCallback(async () => {
     setExporting(true);
     setError(null);
     try {
       const { saveNotePdf } = await import("./note-pdf");
       const entry = (n: Memo) => ({ content: n.content, date: fmtDate(n.created_at) });
-      await saveNotePdf(discordUser?.username ?? "나", [
+      await saveNotePdf(username ?? "나", [
         { title: "받은 롤링페이퍼", color: "#5847a0", entries: papers.map(entry) },
         { title: "내 메모", color: "#246962", entries: memos.map(entry) },
       ]);
@@ -83,7 +85,7 @@ function AccountExport({ session }: { session: ActivitySession }) {
     } finally {
       setExporting(false);
     }
-  }, [discordUser?.username, memos, papers]);
+  }, [username, memos, papers]);
 
   if (!hasDiscordAuth || !accessToken) {
     return <div style={{ padding: 24, color: "#9a9aa6" }}>로그인이 필요해요. Discord에서 열어줘.</div>;
