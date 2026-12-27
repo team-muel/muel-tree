@@ -1,6 +1,7 @@
 import { DiscordSDK, patchUrlMappings, Events } from "@discord/embedded-app-sdk";
 import { getActivity } from "@/config/activities";
 import { appFetch } from "@/lib/app-fetch";
+import { createDiscordPkce } from "./discord-pkce";
 import { isInsideDiscord as launchIsInsideDiscord, restoreLaunchParamsToUrl } from "./discord-launch";
 
 export type DiscordUser = {
@@ -158,10 +159,14 @@ async function connectDiscord(activitySlug: string): Promise<DiscordSession | nu
   };
   let step = "authorize";
   try {
+    // The SDK correlates the AUTHORIZE reply by RPC nonce (the reply has no OAuth state).
+    // Keep this one-time verifier in this call only, bound to Discord's S256 challenge.
+    const { verifier, challenge } = await createDiscordPkce();
     const { code } = await sdk.commands.authorize({
       client_id: clientId,
       response_type: "code",
-      state: "",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
       prompt: "none",
       scope: ["identify"],
     });
@@ -170,7 +175,7 @@ async function connectDiscord(activitySlug: string): Promise<DiscordSession | nu
     const res = await appFetch("/api/discord/token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, activitySlug }),
+      body: JSON.stringify({ code, activitySlug, code_verifier: verifier }),
     });
     if (!res.ok) throw new Error("token exchange failed");
     const { access_token } = await res.json();

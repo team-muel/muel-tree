@@ -12,7 +12,7 @@
 
 ## Activity pattern
 
-Register metadata in `src/config/activities.ts` and server-only credentials in `src/config/activity-server.ts`. The shared layout handles Discord connection, retry and authentication. Only Gomdori subscribes to the participant list. Activity opens do not write user profiles. Personal APIs verify the bearer token on each request. See [the data flow](docs/supabase-data-flow.md) for the current hold and rollout dependencies.
+Register metadata and the public application ID in `src/config/activities.ts`. The Activity login uses S256 PKCE without a client secret. The shared layout handles Discord connection, retry and authentication. Only Gomdori subscribes to the participant list. Activity opens do not write user profiles. Personal APIs verify the bearer token on each request. See [the data flow](docs/supabase-data-flow.md) for the current hold and rollout dependencies.
 
 ## Service Registry
 
