@@ -61,9 +61,6 @@ export const memberLeftRead = z.object({
   if (value.scope !== "home" && value.test_allowed) {
     ctx.addIssue({ code: "custom", path: ["test_allowed"], message: "testing is Home-only" });
   }
-  if (value.scope === "godak" && value.channels.some(channel => channel.id !== "1335712050470453331")) {
-    ctx.addIssue({ code: "custom", path: ["channels"], message: "Godak destination outside approved scope" });
-  }
 });
 
 export const memberLeftAck = z.object({ ok: z.literal(true) }).strict();
