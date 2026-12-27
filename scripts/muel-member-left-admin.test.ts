@@ -108,7 +108,7 @@ test("identity before submission; verified actor and allowlisted guild only; spo
 });
 
 test("Bot is sole authority: denied/uncertain/duplicates and invalid or cross-guild data never become success",async()=>{
-  let result:unknown=output, state:"done"|"denied"|"failed"|"duplicate"|"timeout"="done";
+  let result:unknown=output, state:"done"|"denied"|"failed"|"duplicate"|"rate_limited"|"timeout"="done";
   const handlers=createMemberLeftAdmin({
     enabled:()=>true, allowedOrigin:()=>true, allowedGuild:()=>true,
     async identify(){return actor;},
@@ -127,6 +127,8 @@ test("Bot is sole authority: denied/uncertain/duplicates and invalid or cross-gu
   assert.equal(memberLeftRead.safeParse({...output,runtime_enabled:undefined}).success,false);
   state="denied";assert.equal((await handlers.GET(get())).status,403);
   state="duplicate";assert.equal((await handlers.POST(post(save()))).status,409);
+  state="rate_limited";const limited=await handlers.POST(post(save()));
+  assert.equal(limited.status,429);assert.equal((await limited.json()).code,"rate_limited");
   state="timeout";const timeout=await handlers.POST(post(save()));
   assert.equal(timeout.status,504);
   assert.equal((await timeout.json()).code,"result_unconfirmed");
@@ -217,4 +219,15 @@ test("real first-party bearer verifier rejects other app, mismatched user, scope
     if(original===undefined)delete process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID;
     else process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID=original;
   }
+});
+
+test("queue admission rejection does not poll or retry",async()=>{
+  let inserted=0,reads=0;
+  const submit=createMemberLeftQueueSubmit({
+    now:()=>Date.parse(now),async wait(){throw Error("unexpected wait");},
+    async insert(){inserted++;return "rate_limited";},
+    async read(){reads++;throw Error("unexpected read");}
+  });
+  assert.deepEqual(await submit({id,actor_id:actor,guild_id:guild,operation:"read",payload:{}}),{state:"rate_limited"});
+  assert.equal(inserted,1);assert.equal(reads,0);
 });
