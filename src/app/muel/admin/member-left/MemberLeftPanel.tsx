@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { appFetch } from "@/lib/app-fetch";
 import { initDiscord, isInsideDiscord } from "@/lib/discord";
 import {
@@ -72,6 +72,11 @@ export default function MemberLeftPanel() {
   const [testConfirmed, setTestConfirmed] = useState(false);
   const [testUnconfirmed, setTestUnconfirmed] = useState(false);
   const access = useRef<{ token: string; guild: string } | null>(null);
+  const displayExpiry = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (displayExpiry.current !== null) window.clearTimeout(displayExpiry.current);
+    access.current = null;
+  }, []);
   const live = panel !== null;
   const channels = panel?.channels ?? DEMO_CHANNELS;
   const changed = live && JSON.stringify(draft) !== JSON.stringify(baseDraft(panel));
@@ -88,6 +93,8 @@ export default function MemberLeftPanel() {
     setTestConfirmed(false);
   }
   function disconnect(message: string) {
+    if (displayExpiry.current !== null) window.clearTimeout(displayExpiry.current);
+    displayExpiry.current = null;
     access.current = null; setPanel(null); setDraft(initialDraft()); setTestConfirmed(false);
     setNotice(message);
   }
@@ -99,21 +106,27 @@ export default function MemberLeftPanel() {
         headers: { Authorization: "Bearer " + connection.token },
         credentials: "omit", cache: "no-store",
       });
+      if (access.current !== connection) return false;
       if (!res.ok) {
         disconnect(res.status === 403 ? "관리 권한 또는 운영 연결을 확인하지 못했습니다. 실제 데이터는 표시하지 않습니다."
           : "서버 상태를 확인하지 못했습니다. 연결을 닫았습니다.");
         return false;
       }
       const body: unknown = await res.json();
+      if (access.current !== connection) return false;
       const parsed = memberLeftRead.safeParse((body as { panel?: unknown } | null)?.panel);
       if (!parsed.success || parsed.data.guild_id !== connection.guild) {
         disconnect("서버 응답을 검증하지 못했습니다. 연결을 닫았습니다.");
         return false;
       }
       setPanel(parsed.data); setDraft(baseDraft(parsed.data)); setTestConfirmed(false);
+      if (displayExpiry.current !== null) window.clearTimeout(displayExpiry.current);
+      // Displayed private configuration/history is not valid indefinitely. Do not poll
+      // in the background; an explicit re-read may renew the 45-second display window.
+      displayExpiry.current = window.setTimeout(() => disconnect("보호 표시 시간이 만료되었습니다. 관리 정보와 편집 중인 값을 지웠습니다. 다시 연결하세요."), 45_000);
       return true;
     } catch {
-      disconnect("서버 상태를 확인하지 못했습니다. 연결을 닫았습니다.");
+      if (access.current === connection) disconnect("서버 상태를 확인하지 못했습니다. 연결을 닫았습니다.");
       return false;
     }
   }
@@ -134,7 +147,7 @@ export default function MemberLeftPanel() {
       }
       // Guild is only the requested target; Bot validates current access independently.
       access.current = { token: session.accessToken, guild: session.context.guildId };
-      if (await readPanel()) setNotice("현재 서버의 관리 권한을 확인했습니다. 각 변경·테스트에서 다시 확인합니다.");
+      if (await readPanel()) setNotice("현재 서버 관리 권한을 확인했습니다. 45초 후 표시 정보를 지우며, 각 변경·테스트에서 권한을 다시 확인합니다.");
     } catch { disconnect("Discord 연결을 확인하지 못했습니다."); }
     finally { setBusy(false); }
   }
@@ -159,6 +172,7 @@ export default function MemberLeftPanel() {
         credentials: "omit", cache: "no-store",
         body: JSON.stringify({ operation, guild_id: connection.guild, request_id: crypto.randomUUID(), payload }),
       });
+      if (access.current !== connection) { if (operation === "test") setTestUnconfirmed(true); return; }
       if (result.status === 403 || result.status === 401) {
         if (operation === "test") setTestUnconfirmed(true);
         disconnect("관리 권한을 다시 확인하지 못했습니다. 연결을 닫았습니다.");
@@ -189,7 +203,7 @@ export default function MemberLeftPanel() {
             <h2 className="mt-3 text-xl font-bold">관리 연결 및 범위</h2>
             <p className="mt-2 max-w-2xl text-sm text-ink/75">
               퇴장 메시지 모듈만 지원합니다. 입장이나 다른 로그는 수집하지 않으며 외부 AI로 전송하지 않습니다.
-              일반 웹에서는 인증 세션이 없어 실제 설정과 기록을 볼 수 없습니다.
+              일반 웹에서는 인증 세션이 없어 실제 설정과 기록을 볼 수 없습니다. 연결 후 관리 정보는 45초 동안 표시됩니다.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
