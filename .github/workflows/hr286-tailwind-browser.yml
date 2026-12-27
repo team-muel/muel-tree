@@ -1,0 +1,142 @@
+name: HR286 Tailwind v3-v4 isolated browser rendering
+on:
+  push:
+    branches:
+      - hr286/tailwind4-browser-final-20261227
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Prepare exact old baseline and candidate locally
+        run: |
+          git worktree add --detach /tmp/hr286-v3 e7965d570395477c807caec7632e9d154c2b61df
+          npm ci
+          (cd /tmp/hr286-v3 && npm ci)
+          npm install --prefix /tmp/hr286-browser --no-save --no-package-lock playwright
+          for dir in "$PWD" /tmp/hr286-v3; do
+            mkdir -p "$dir/src/app/hr286-css-fixture"
+            cat >"$dir/src/app/hr286-css-fixture/page.tsx" <<'FIXTURE'
+          export default function CssFixture() {
+            return <main className="p-4">
+              <div id="ink" className="bg-ink text-cream">ink</div>
+              <div id="palette" className="bg-background text-foreground">palette</div>
+              <div id="border" className="border">border</div>
+              <button id="button">button</button>
+              <div id="round" className="rounded">round</div>
+              <div id="shadow" className="shadow-sm">shadow</div>
+              <div id="blur" className="backdrop-blur-sm">blur</div>
+              <div id="size" className="w-[5.5rem]">size</div>
+              <div id="gradient" className="bg-gradient-to-b from-[#121019] to-[#0b0a11]">gradient</div>
+              <div id="wrap" className="break-words">wrap</div>
+              <div id="opacity" className="bg-white/[0.06]">opacity</div>
+              <input id="placeholder" placeholder="fixture"/>
+              <div id="ring" className="ring">ring</div>
+            </main>;
+          }
+          FIXTURE
+          done
+          sed -i -e 's/className="rounded"/className="rounded-sm"/' -e 's/className="shadow-sm"/className="shadow-xs"/' -e 's/className="backdrop-blur-sm"/className="backdrop-blur-xs"/' -e 's/w-\[5.5rem\]/w-22/' -e 's/bg-gradient-to-b/bg-linear-to-b/' -e 's/break-words/wrap-break-word/' -e 's@bg-white/\[0.06\]@bg-white/6@' src/app/hr286-css-fixture/page.tsx
+          npm run build
+          (cd /tmp/hr286-v3 && npm run build)
+      - name: Compare representative CSS and actual landing/game routes
+        run: |
+          set -eu
+          npm run start -- --port 3100 > /tmp/hr286-v4.log 2>&1 &
+          v4=$!
+          (cd /tmp/hr286-v3 && npm run start -- --port 3101 > /tmp/hr286-v3.log 2>&1) &
+          v3=$!
+          trap 'kill "$v4" "$v3" 2>/dev/null || true' EXIT
+          for port in 3100 3101; do
+            for i in $(seq 1 40); do curl -fsS "http://127.0.0.1:$port/hr286-css-fixture" >/dev/null && break; sleep 1; done
+          done
+          export CHROME="$(command -v google-chrome || command -v chromium || command -v google-chrome-stable)"
+          node <<'BROWSER'
+          const assert=require('node:assert/strict');
+          const { chromium }=require('/tmp/hr286-browser/node_modules/playwright');
+          const endpoints={v3:'http://127.0.0.1:3101',v4:'http://127.0.0.1:3100'};
+          (async()=>{
+            const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME,args:['--no-sandbox']});
+            const results={};
+            for(const [key,origin] of Object.entries(endpoints)){
+              const page=await browser.newPage({viewport:{width:1280,height:900}});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.route('**/*',r=>{
+                const u=new URL(r.request().url());
+                if(u.origin!==origin)return r.abort();
+                if(u.pathname.startsWith('/api/'))return r.fulfill({status:401,json:{error:'fixture only'}});
+                return r.continue();
+              });
+              await page.routeWebSocket('**/*',ws=>ws.close());
+              await page.goto(origin+'/hr286-css-fixture');
+              const probe=await page.evaluate(()=>{
+                const cs=id=>getComputedStyle(document.getElementById(id));
+                const normalize=color=>{
+                  const c=document.createElement('canvas');c.width=1;c.height=1;
+                  const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+                  return [...ctx.getImageData(0,0,1,1).data];
+                };
+                return {
+                  ink:normalize(cs('ink').backgroundColor),cream:normalize(cs('ink').color),
+                  background:normalize(cs('palette').backgroundColor),foreground:normalize(cs('palette').color),
+                  border:normalize(cs('border').borderColor),cursor:cs('button').cursor,
+                  radius:cs('round').borderRadius,shadow:cs('shadow').boxShadow,blur:cs('blur').backdropFilter,
+                  width:cs('size').width,gradient:cs('gradient').backgroundImage,wrap:cs('wrap').overflowWrap,
+                  opacity:normalize(cs('opacity').backgroundColor),
+                  placeholder:normalize(getComputedStyle(document.getElementById('placeholder'),'::placeholder').color),
+                  ring:cs('ring').boxShadow
+                };
+              });
+              const landing=[];
+              for(const width of [360,1280]){
+                await page.setViewportSize({width,height:900});
+                await page.goto(origin+'/');
+                await page.locator('h1').first().waitFor();
+                const layout=await page.evaluate(()=>{
+                  const h=document.querySelector('h1'),t=document.querySelector('#team h2'),f=document.querySelector('footer');
+                  return {width:innerWidth,scroll:document.documentElement.scrollWidth,font:getComputedStyle(h).fontSize,
+                    team:getComputedStyle(t).color,footer:getComputedStyle(f).backgroundColor,links:document.querySelectorAll('a[href]').length};
+                });
+                landing.push(layout);
+              }
+              await page.goto(origin+'/game/preview');
+              await page.getByRole('heading',{name:'디자인 작업대 — 상호작용형'}).waitFor();
+              const game=await page.locator('section.rounded-lg').first().evaluate(el=>({radius:getComputedStyle(el).borderRadius,width:el.getBoundingClientRect().width}));
+              results[key]={probe,landing,game,errors};
+              await page.close();
+            }
+            console.log('V3_STYLE '+JSON.stringify(results.v3));
+            console.log('V4_STYLE '+JSON.stringify(results.v4));
+            const a=results.v3.probe,b=results.v4.probe;
+            for(const k of ['ink','cream','background','foreground','opacity']) assert.deepEqual(b[k],a[k],k);
+            for(const k of ['border','placeholder']) assert.ok(a[k].every((n,i)=>Math.abs(n-b[k][i])<=6),k);
+            for(const k of ['cursor','radius','blur','width','wrap']) assert.equal(b[k],a[k],k);
+            for(const k of ['shadow','gradient','ring']) assert.notEqual(b[k],'none',k);
+            for(let i=0;i<2;i++){
+              const x=results.v3.landing[i],y=results.v4.landing[i];
+              assert.equal(y.font,x.font);
+              assert.equal(y.team,x.team);
+              assert.equal(y.footer,x.footer);
+              assert.equal(y.links,x.links);
+              assert.ok(y.scroll<=y.width+2,'horizontal landing overflow');
+            }
+            assert.equal(results.v4.game.radius,results.v3.game.radius);
+            assert.ok(Math.abs(results.v4.game.width-results.v3.game.width)<=2,'game stage width');
+            assert.deepEqual(results.v4.errors,results.v3.errors,'no new page errors');
+            console.log('PASS Tailwind color tokens, radius/blur/width/wrap/cursor, opacity, shadow/gradient/ring presence; landing 360/1280 and game preview layout comparable');
+            await browser.close();
+          })().catch(e=>{console.error(e);process.exit(1)});
+          BROWSER
