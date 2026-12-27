@@ -16,8 +16,11 @@ export type BatchAdmission = z.infer<typeof admissionSchema>;
 export const privateJson = (body: unknown, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 
-export async function boundedJson(request: Request, maxBytes: number): Promise<unknown> {
-  if (Number(request.headers.get("content-length") ?? 0) > maxBytes || !request.body) throw new Error("invalid body");
+export async function boundedJson(request: Request | Response, maxBytes: number): Promise<unknown> {
+  if (Number(request.headers.get("content-length") ?? 0) > maxBytes || !request.body) {
+    await request.body?.cancel().catch(() => undefined);
+    throw new Error("invalid body");
+  }
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let bytes = 0, body = "";

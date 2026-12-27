@@ -51,9 +51,10 @@ export async function POST(req: NextRequest) {
     if (typeof type !== "string" || !Object.hasOwn(known, type)) return privateJson({ ok: true, ignored: true }, 202);
     const spec = known[type as keyof typeof known];
     const name = extractGeminiOperationName(payload);
-    if (!name || !/^(?:operations\/[A-Za-z0-9_-]{1,200}|models\/[A-Za-z0-9_-]{1,100}\/operations\/[A-Za-z0-9_-]{1,200})$/.test(name)) {
+    if (!name || !/^(?:operations\/[A-Za-z0-9_-]{1,200}|models\/[A-Za-z0-9_-]{1,100}\/operations\/[A-Za-z0-9_-]{1,200}|interactions\/[A-Za-z0-9_-]{1,200})$/.test(name)) {
       return privateJson({ ok: true, ignored: true }, 202);
     }
+    if (name.startsWith("interactions/") !== (spec.kind === "interaction")) return privateJson({ ok: true, ignored: true }, 202);
     const db = getServerSupabase();
     const lookup = await db.from("gemini_operations").select("id,operation_type,status")
       .eq("operation_name", name).eq("operation_type", spec.kind).maybeSingle();

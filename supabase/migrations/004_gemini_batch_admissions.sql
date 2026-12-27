@@ -11,7 +11,7 @@ create table if not exists public.gemini_batch_admissions (
   expires_at timestamptz not null default (now() + interval '1 day')
 );
 alter table public.gemini_batch_admissions enable row level security;
-revoke all on public.gemini_batch_admissions from anon, authenticated;
+revoke all on public.gemini_batch_admissions from public, anon, authenticated, service_role;
 grant select, insert on public.gemini_batch_admissions to service_role;
 -- Expiry blocks receipts; physical purge policy and worker are not activated
 -- by this migration. Do not enable intake until retention is operationalized.

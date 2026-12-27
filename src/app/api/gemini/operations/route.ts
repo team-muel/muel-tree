@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { getGeminiApiKey, requireGeminiCaller } from "@/lib/gemini-ops";
-import { privateJson } from "@/lib/gemini-batch-admission";
+import { privateJson, boundedJson } from "@/lib/gemini-batch-admission";
 import { getServerSupabase } from "@/lib/server-supabase";
 
 export const runtime = "nodejs";
 const columns = "id,operation_name,operation_type,status,model,created_at,updated_at,completed_at";
 const pending = ["submitted", "running", "notified"];
-const validName = /^(?:operations\/[A-Za-z0-9_-]{1,200}|models\/[A-Za-z0-9_-]{1,100}\/operations\/[A-Za-z0-9_-]{1,200}|batches\/[A-Za-z0-9_-]{1,200})$/;
+const validName = /^(?:operations\/[A-Za-z0-9_-]{1,200}|models\/[A-Za-z0-9_-]{1,100}\/operations\/[A-Za-z0-9_-]{1,200}|batches\/[A-Za-z0-9_-]{1,200}|interactions\/[A-Za-z0-9_-]{1,200})$/;
 
 export async function GET(req: NextRequest) {
   try {
@@ -39,15 +39,40 @@ export async function GET(req: NextRequest) {
     if (row.operation_type !== "video" && row.operation_type !== "interaction") {
       return privateJson({ error: "operation unavailable" }, 403);
     }
+    if (name.startsWith("interactions/") !== (row.operation_type === "interaction")) return privateJson({ error: "operation unavailable" }, 403);
     if (!pending.includes(row.status)) return privateJson({ ok: true, operationName: name, status: row.status });
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/${name}`, {
       headers: { "x-goog-api-key": getGeminiApiKey() },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return privateJson({ error: "provider unavailable" }, 502);
-    const data = (await response.json()) as Record<string, unknown>;
-    const done = data.done === true;
-    const status = done ? (data.error ? "failed" : "completed") : "running";
+    if (!response.ok || response.redirected) {
+      await response.body?.cancel().catch(() => undefined);
+      return privateJson({ error: "provider unavailable" }, 502);
+    }
+    let data: Record<string, unknown>;
+    try {
+      const value = await boundedJson(response, 256 * 1024);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+      data = value as Record<string, unknown>;
+    } catch { return privateJson({ error: "provider response unavailable" }, 502); }
+    // Legacy long-running operations expose done; Interactions expose status.
+    // Only known terminal statuses are applied; no raw results are returned.
+    let status: "running" | "notified" | "cancelled" | "failed" | "completed";
+    if (row.operation_type === "interaction") {
+      if (data.id !== name.slice("interactions/".length)) return privateJson({ error: "provider response unavailable" }, 502);
+      switch (data.status) {
+        case "in_progress": status = "running"; break;
+        case "requires_action": case "requires_continuation": status = "notified"; break;
+        case "completed": status = "completed"; break;
+        case "failed": case "incomplete": status = "failed"; break;
+        case "cancelled": status = "cancelled"; break;
+        default: return privateJson({ error: "provider status unavailable" }, 502);
+      }
+    } else {
+      if (typeof data.name === "string" && data.name !== name) return privateJson({ error: "provider response unavailable" }, 502);
+      status = data.done === true ? (data.error ? "failed" : "completed") : "running";
+    }
+    const done = status === "completed" || status === "failed" || status === "cancelled";
     // Re-read ownership after the network call; never persist or return provider body.
     const current = await scopedQuery();
     if (current.error) return privateJson({ error: "operation unavailable" }, 503);

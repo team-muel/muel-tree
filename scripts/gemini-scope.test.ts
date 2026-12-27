@@ -40,7 +40,11 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
   let hideRow = false;
   let state = "submitted";
   let receipt: Record<string, unknown> | null = null;
-  const providerName = "models/veo-test/operations/job_1";
+  const videoName = "models/veo-test/operations/job_1";
+  const interactionName = "interactions/v1_test";
+  let providerName = videoName;
+  let providerStatus = "completed";
+  let oversize = false;
   t.mock.method(globalThis, "fetch", async (inpt: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(inpt, init);
     const url = new URL(request.url);
@@ -51,7 +55,10 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
       assert.equal(url.pathname, "/v1beta/" + providerName);
       assert.equal(request.redirect, "error");
       if (hideAfterProvider) hideRow = true;
-      return Response.json({ done: true, response: { private: "SECRET_PROVIDER_BODY" } });
+      if (oversize) return Response.json({ private: "x".repeat(257 * 1024) });
+      return Response.json(providerName === interactionName
+        ? { id: "v1_test", status: providerStatus, steps: ["SECRET_PROVIDER_BODY"] }
+        : { done: true, response: { private: "SECRET_PROVIDER_BODY" } });
     }
     if (url.hostname !== "db.invalid") assert.fail("unexpected live fetch");
     if (url.pathname.endsWith("/gemini_batch_admissions")) {
@@ -74,7 +81,8 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
     if (url.pathname.endsWith("/gemini_operations")) {
       const who = url.searchParams.get("created_by_discord_user_id");
       const kind = url.searchParams.get("operation_type");
-      if (hideRow || (who && who !== "eq." + owner) || (kind && kind !== "eq." + rowKind)) return Response.json([]);
+      const name = url.searchParams.get("operation_name");
+      if (hideRow || (name && name !== "eq." + providerName) || (who && who !== "eq." + owner) || (kind && kind !== "eq." + rowKind)) return Response.json([]);
       if (request.method === "PATCH") {
         const data = await request.json();
         assert.equal("response" in data, false);
@@ -90,6 +98,9 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
   assert.equal((await admit(req(batch, "POST", operator, input))).status, 403);
   assert.equal((await admit(req(batch, "POST", batchKey, input, { origin: "https://muel-tree.vercel.app" }))).status, 403);
   assert.equal((await admit(req(batch, "POST", batchKey, input))).status, 503);
+  process.env.GEMINI_BATCH_INTERNAL_API_TOKEN = operator;
+  assert.equal((await admit(req(batch, "POST", operator, input))).status, 403);
+  process.env.GEMINI_BATCH_INTERNAL_API_TOKEN = batchKey;
   assert.equal(calls.length, 0);
   process.env.GEMINI_BATCH_ADMISSION_ENABLED = "true";
   for (const body of [null, { ...input, prompts: ["PRIVATE"] }, { ...input, tenantId: user }, { ...input, model: "arbitrary" },
@@ -126,6 +137,27 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
   assert.equal(ok.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(await ok.json(), { ok: true, operationName: providerName, status: "completed" });
   assert.equal(providerCount, 2);
+  // Documented Interactions path and status enums, not a generic URL.
+  providerName = interactionName; state = "submitted";
+  const interaction = "/api/gemini/operations?name=" + encodeURIComponent(interactionName);
+  assert.equal((await poll(req(interaction, "GET", "discord-token"))).status, 403);
+  rowKind = "interaction"; owner = "987654321012345678";
+  assert.equal((await poll(req(interaction, "GET", "discord-token"))).status, 404);
+  assert.equal(providerCount, 2);
+  owner = user;
+  oversize = true;
+  assert.equal((await poll(req(interaction, "GET", "discord-token"))).status, 502);
+  oversize = false;
+  providerStatus = "unexpected";
+  assert.equal((await poll(req(interaction, "GET", "discord-token"))).status, 502);
+  providerStatus = "requires_continuation";
+  const action = await poll(req(interaction, "GET", "discord-token"));
+  assert.deepEqual(await action.json(), { ok: true, operationName: interactionName, status: "notified" });
+  providerStatus = "incomplete";
+  const incomplete = await poll(req(interaction, "GET", "discord-token"));
+  assert.deepEqual(await incomplete.json(), { ok: true, operationName: interactionName, status: "failed" });
+  providerName = videoName; rowKind = "video";
+  assert.equal(providerCount, 6);
   const before = calls.length;
   assert.equal((await createHook(req("/api/gemini/webhooks", "POST", "discord-token", {uri:"https://evil.invalid"}))).status, 403);
   assert.equal((await listHooks(req("/api/gemini/webhooks", "GET", "discord-token"))).status, 403);
@@ -147,7 +179,7 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
   assert.equal((await webhook(event("video.generated",providerName,"id-2"))).status,200);
   assert.ok(receipt);
   assert.doesNotMatch(JSON.stringify(receipt),/PRIVATE_WEBHOOK_BODY/);
-  assert.equal(providerCount,2);
+  assert.equal(providerCount,6);
   assert.ok(calls.filter(c=>new URL(c.url).pathname.endsWith("/gemini_operations")&&c.method==="GET")
     .every(c=>!new URL(c.url).searchParams.get("select")?.includes("*")));
   const bodies = await Promise.all(calls.filter(c=>new URL(c.url).hostname==="db.invalid" && c.body).map(c=>c.text()));

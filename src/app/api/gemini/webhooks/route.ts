@@ -58,8 +58,16 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({ name, uri, subscribed_events: [...new Set(subscribedEvents)] }),
       redirect: "error", signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return privateJson({ error: "webhook registration failed; reconcile manually" }, 502);
-    const gemini = (await response.json()) as Record<string, unknown>;
+    if (!response.ok || response.redirected) {
+      await response.body?.cancel().catch(() => undefined);
+      return privateJson({ error: "webhook registration failed; reconcile manually" }, 502);
+    }
+    let gemini: Record<string, unknown>;
+    try {
+      const value = await boundedJson(response, 64 * 1024);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+      gemini = value as Record<string, unknown>;
+    } catch { return privateJson({ error: "registration unverified; reconcile manually" }, 502); }
     const secret = typeof gemini.new_signing_secret === "string" ? gemini.new_signing_secret
       : typeof gemini.signingSecret === "string" ? gemini.signingSecret : null;
     const id = typeof gemini.id === "string" ? gemini.id : typeof gemini.name === "string" ? gemini.name : null;

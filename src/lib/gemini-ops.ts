@@ -28,6 +28,11 @@ function hasInternalToken(req: NextRequest, variable: "GEMINI_INTERNAL_API_TOKEN
 
 export function requireGeminiInternalCaller(req: NextRequest, variable: "GEMINI_INTERNAL_API_TOKEN" | "GEMINI_BATCH_INTERNAL_API_TOKEN" = "GEMINI_INTERNAL_API_TOKEN") {
   // A server token is not a browser session; no Discord-auth fallback.
+  if (variable === "GEMINI_BATCH_INTERNAL_API_TOKEN" && process.env.GEMINI_BATCH_INTERNAL_API_TOKEN?.trim()
+      && process.env.GEMINI_BATCH_INTERNAL_API_TOKEN?.trim() === process.env.GEMINI_INTERNAL_API_TOKEN?.trim()) {
+    return { ok: false as const, response: NextResponse.json({ error: "internal caller required" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } }) };
+  }
   if (req.headers.has("origin") || req.headers.has("sec-fetch-site") || !hasInternalToken(req, variable)) {
     return { ok: false as const, response: NextResponse.json({ error: "internal caller required" },
       { status: 403, headers: { "Cache-Control": "private, no-store" } }) };
