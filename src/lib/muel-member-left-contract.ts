@@ -54,6 +54,7 @@ export const memberLeftRead = z.object({
   config: memberLeftConfigRow.nullable(),
   recent: z.array(memberLeftRecent).max(20),
   test_allowed: z.boolean(),
+  runtime_enabled: z.boolean(),
 }).strict().superRefine((value, ctx) => {
   if (value.config && value.config.guild_id !== value.guild_id) {
     ctx.addIssue({ code: "custom", path: ["config"], message: "wrong guild configuration" });
