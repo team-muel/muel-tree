@@ -222,7 +222,7 @@ export const submitMemberLeftRequest = createMemberLeftQueueSubmit({
       .select("id,actor_id,guild_id,operation,state,result,expires_at")
       .eq("id", request.id).eq("actor_id", request.actor_id)
       .eq("guild_id", request.guild_id).eq("operation", request.operation)
-      .maybeSingle().abortSignal(AbortSignal.timeout(3000));
+      .abortSignal(AbortSignal.timeout(3000)).maybeSingle();
     return { data: result.data, failed: Boolean(result.error) };
   },
 });
