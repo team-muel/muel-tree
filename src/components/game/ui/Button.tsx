@@ -11,7 +11,7 @@ const VARIANTS: Record<Variant, string> = {
   ghost: "border border-white/20 bg-transparent text-white/80 hover:bg-white/5",
   // 밝은 면(양피지 패널 등)용 외곽선 — 어두운 글씨로 대비 확보(ghost 의 흰 글씨가
   // 밝은 배경에서 안 보이던 문제 대체, 투표 기권 버튼 등).
-  outline: "border border-[#2b2118]/35 bg-[#2b2118]/[0.05] text-[#2b2118] hover:bg-[#2b2118]/12",
+  outline: "border border-[#2b2118]/35 bg-[#2b2118]/5 text-[#2b2118] hover:bg-[#2b2118]/12",
 };
 
 /**
@@ -26,7 +26,7 @@ export function Button({
   return (
     <button
       {...props}
-      className={`inline-flex h-11 items-center justify-center rounded-md px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-white/40 ${VARIANTS[variant]} ${className ?? ""}`}
+      className={`inline-flex h-11 items-center justify-center rounded-md px-4 text-sm font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-white/40 ${VARIANTS[variant]} ${className ?? ""}`}
     />
   );
 }

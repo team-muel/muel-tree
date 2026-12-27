@@ -40,7 +40,7 @@ export function DonateButton() {
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-30 w-[230px] rounded-xl border border-white/10 bg-black/75 px-4 py-3 text-[12px] text-white/80 shadow-lg backdrop-blur">
+    <div className="fixed bottom-5 right-5 z-30 w-[230px] rounded-xl border border-white/10 bg-black/75 px-4 py-3 text-[12px] text-white/80 shadow-lg backdrop-blur-sm">
       <div className="mb-2 text-white/90">☕ Muel 후원</div>
 
       {DONATION_URL ? (

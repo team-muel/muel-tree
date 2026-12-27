@@ -27,7 +27,7 @@ const TONE_GRADE: Record<IllustrationMeta["tone"], string> = {
 };
 
 const EDGE_FX: Record<NonNullable<IllustrationMeta["edge"]>, string> = {
-  "fade-b": "bg-gradient-to-b from-transparent via-transparent to-[#11131a]",
+  "fade-b": "bg-linear-to-b from-transparent via-transparent to-[#11131a]",
   vignette: "shadow-[inset_0_0_120px_60px_rgba(8,9,14,0.85)]",
   none: "",
 };

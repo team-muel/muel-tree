@@ -73,7 +73,7 @@ export function RoleCodex({
           return (
             <li
               key={id}
-              className={`transition-colors ${open || mine ? "bg-white/[0.035]" : "hover:bg-white/[0.03]"}`}
+              className={`transition-colors ${open || mine ? "bg-white/[0.035]" : "hover:bg-white/3"}`}
             >
               <button
                 type="button"

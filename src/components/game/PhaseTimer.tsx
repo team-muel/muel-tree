@@ -36,7 +36,7 @@ export function PhaseTimer({
     <div
       role="timer"
       aria-label={transitioning ? `${label ? label + " " : ""}곧 전환 중` : `${label ? label + " " : ""}남은 시간 ${left}초`}
-      className={`pointer-events-none inline-flex select-none items-center gap-2 rounded-full border px-3 py-1 font-mono text-sm tabular-nums shadow-lg backdrop-blur ${
+      className={`pointer-events-none inline-flex select-none items-center gap-2 rounded-full border px-3 py-1 font-mono text-sm tabular-nums shadow-lg backdrop-blur-sm ${
         urgent
           ? "border-red-500/40 bg-red-950/50 text-red-200"
           : transitioning

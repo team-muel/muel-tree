@@ -31,7 +31,7 @@ export const services = [
     operatingModel: "Discord Bot + Supabase",
     description: "Discord에서 @Muel을 부르고 질문해 보세요. 긴 공지를 두 줄로 줄이거나, 처음 보는 용어를 예시와 함께 설명해 드려요.",
     sectionClassName:
-      "bg-gradient-to-br from-[#a2e61d] to-[#ffde90] text-ink",
+      "bg-linear-to-br from-[#a2e61d] to-[#ffde90] text-ink",
     badgeLight: true,
     primaryAction: { label: "Discord에서 @Muel 멘션", href: null },
     note: "최근 대화는 자동으로 읽지 않아요. 필요한 내용만 질문에 넣고, 개인 정보는 빼 주세요. 처리 안내는 @Muel 개인정보로 확인하세요.",
@@ -61,7 +61,7 @@ export const services = [
     operatingModel: "Discord Activity",
     description: "직접 쓴 메모부터 친구가 남겨 준 한 줄까지. Discord 계정으로 내 기록을 열고 PDF로 간직하세요.",
     sectionClassName:
-      "bg-gradient-to-br from-[#5B21B6] to-[#DB2777] text-white",
+      "bg-linear-to-br from-[#5B21B6] to-[#DB2777] text-white",
     primaryAction: { label: "Weave 열기", href: "/weave" },
     note: "내 메모는 직접 저장하고 삭제할 수 있어요. 자동 기억과 서버 통계는 잠시 중단했어요.",
   },

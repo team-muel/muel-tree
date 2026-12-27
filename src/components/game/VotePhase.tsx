@@ -134,7 +134,7 @@ export function VotePhase({ match, players, myPlayer, gameJwt, events = [] }: Vo
       />
 
       {/* 투표 안내 패널 (In-flow) */}
-      <div className="mt-6 w-full max-w-md mx-auto rounded-2xl border p-5 shadow-sm bg-white/70 backdrop-blur-md border-[#2b2118]/15 text-[#2b2118] text-center">
+      <div className="mt-6 w-full max-w-md mx-auto rounded-2xl border p-5 shadow-xs bg-white/70 backdrop-blur-md border-[#2b2118]/15 text-[#2b2118] text-center">
         <div className="text-xs font-semibold uppercase tracking-widest text-amber-800">
           투표 시간
         </div>

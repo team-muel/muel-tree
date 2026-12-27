@@ -527,7 +527,7 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
       <MyRolePanel role={role} faction={myPlayer?.faction ?? undefined} showAbilities={isFirstNight} />
 
       {circleAlly ? (
-        <div className="rounded-xl border border-rose-300/15 bg-rose-500/[0.06] px-3 py-2 text-xs text-rose-100/80">
+        <div className="rounded-xl border border-rose-300/15 bg-rose-500/6 px-3 py-2 text-xs text-rose-100/80">
           <span aria-hidden="true" className="mr-1.5">{circleChat ? "🤝" : "👁️"}</span>
           같은 편 — <span className="font-semibold">{circleAlly.displayName}</span>
           {" "}({roleMeta(circleAlly.role)?.label ?? circleAlly.role})
@@ -585,7 +585,7 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
                       className={`relative w-full rounded-xl border p-3 text-left transition ${
                         isSelected
                           ? "border-rose-400/50 bg-rose-400/10 text-rose-100"
-                          : "border-white/10 bg-white/[0.02] text-white/70 hover:bg-white/[0.06]"
+                          : "border-white/10 bg-white/2 text-white/70 hover:bg-white/6"
                       } ${busy || isNightLocked || cardLocked ? "opacity-45 cursor-not-allowed" : ""}`}
                     >
                       <div className="flex items-center justify-between gap-3">
@@ -624,7 +624,7 @@ export function NightPhase({ match, players, myPlayer, gameJwt, events, phaseEnd
           </div>
 
           {current && maxTargetsFor(current.actionType) > 1 ? (
-            <div className="rounded-xl border border-amber-300/20 bg-amber-400/[0.05] p-3 text-xs text-white/70">
+            <div className="rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-xs text-white/70">
               <div className="mb-2">
                 선택한 대상 {(multiSelected[current.actionType] ?? []).length} / {maxTargetsFor(current.actionType)}
                 {targetBonusFor(current.actionType) > 0 ? (

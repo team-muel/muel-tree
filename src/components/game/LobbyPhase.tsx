@@ -229,7 +229,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
                     type="button"
                     disabled={!gameJwt || aiRemoving === p.userId}
                     onClick={() => dropAi(p.userId)}
-                    className="rounded border border-white/15 px-2 py-0.5 text-xs text-white/55 transition-colors hover:bg-white/[0.08] disabled:opacity-40"
+                    className="rounded-sm border border-white/15 px-2 py-0.5 text-xs text-white/55 transition-colors hover:bg-white/8 disabled:opacity-40"
                   >
                     {aiRemoving === p.userId ? "..." : "내보내기"}
                   </button>
@@ -283,7 +283,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
       <button
         type="button"
         onClick={() => setSettingsOpen(true)}
-        className="flex w-full items-center justify-between rounded-md border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
+        className="flex w-full items-center justify-between rounded-md border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-white/70 transition-colors hover:bg-white/6"
       >
         <span>설정 · 규칙 · 도감</span>
         <span aria-hidden="true" className="text-white/40">⚙</span>
@@ -316,7 +316,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
                   className={`rounded border px-2 py-0.5 text-xs transition-colors disabled:opacity-40 ${
                     neutralMode === mode
                       ? "border-violet-300/40 bg-violet-400/15 text-violet-200"
-                      : "border-white/15 text-white/55 hover:bg-white/[0.08]"
+                      : "border-white/15 text-white/55 hover:bg-white/8"
                   }`}
                 >
                   {label}
@@ -324,7 +324,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
               ))}
             </div>
           ) : (
-            <span className="rounded border border-white/15 px-2 py-0.5 text-xs text-white/55">
+            <span className="rounded-sm border border-white/15 px-2 py-0.5 text-xs text-white/55">
               {neutralMode === "auto" ? "자동" : neutralMode === "on" ? "등장" : "제외"}
             </span>
           )}
@@ -368,7 +368,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
                   type="button"
                   disabled={!gameJwt || kickPending === player.userId}
                   onClick={() => doKick(player.userId)}
-                  className="rounded border border-rose-400/30 px-2 py-0.5 text-xs text-rose-300 transition-colors hover:bg-rose-500/10 disabled:opacity-40"
+                  className="rounded-sm border border-rose-400/30 px-2 py-0.5 text-xs text-rose-300 transition-colors hover:bg-rose-500/10 disabled:opacity-40"
                 >
                   {kickPending === player.userId ? "..." : confirmKick === player.userId ? "확인?" : "강퇴"}
                 </button>
@@ -410,7 +410,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="설정 · 규칙 · 도감 열기"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/12 text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/12 text-white/55 transition-colors hover:bg-white/8 hover:text-white"
             >
               <span aria-hidden="true">⚙</span>
             </button>
@@ -506,7 +506,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
           type="button"
           onClick={leave}
           disabled={leavePending}
-          className="w-full rounded-md border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/[0.08] disabled:opacity-40"
+          className="w-full rounded-md border border-white/15 bg-white/4 px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/8 disabled:opacity-40"
         >
           {leavePending ? "..." : "나가기"}
         </button>

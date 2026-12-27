@@ -11,7 +11,7 @@ export function Nav() {
 
   return (
     <>
-      <header className="fixed left-0 right-0 top-0 z-40 bg-white/95 backdrop-blur">
+      <header className="fixed left-0 right-0 top-0 z-40 bg-white/95 backdrop-blur-sm">
         <div className="relative mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8 lg:px-12">
           <Link href="/" className="shrink-0">
             <span className="text-lg font-bold tracking-tight text-ink">

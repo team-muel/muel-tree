@@ -489,7 +489,7 @@ function OutsideActivityBlock() {
   const inviteUrl = process.env.NEXT_PUBLIC_DISCORD_INVITE_URL;
 
   return (
-    <div className="w-full max-w-lg rounded-lg border border-white/10 bg-white/[0.04] p-6 text-left">
+    <div className="w-full max-w-lg rounded-lg border border-white/10 bg-white/4 p-6 text-left">
       <div className="text-center text-sm text-white/35">Gomdori Mafia</div>
       <h1 className="mt-3 text-center text-xl font-semibold text-white">
         Discord 안에서 시작합니다

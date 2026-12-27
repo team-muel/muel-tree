@@ -135,7 +135,7 @@ export function SuspicionPhase({ match, players, myPlayer, gameJwt, events = [] 
         myEffects={myEffects}
       />
 
-      <div className="mx-auto mt-6 w-full max-w-md rounded-2xl border border-indigo-200/15 bg-[#15131e]/90 p-5 text-center text-white shadow-sm backdrop-blur-md">
+      <div className="mx-auto mt-6 w-full max-w-md rounded-2xl border border-indigo-200/15 bg-[#15131e]/90 p-5 text-center text-white shadow-xs backdrop-blur-md">
         <div className="text-xs font-semibold uppercase tracking-widest text-indigo-200/55">
           의심 투표
         </div>

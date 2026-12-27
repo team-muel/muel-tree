@@ -45,11 +45,11 @@ export function RoleEmblem({
   const ringBase =
     mood === "light"
       ? "border-[#2b2118]/15 bg-white/60"
-      : "border-white/15 bg-white/[0.05]";
+      : "border-white/15 bg-white/5";
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border backdrop-blur-sm ${s.ring} ${ringBase} ${
+      className={`inline-flex shrink-0 items-center justify-center rounded-full border backdrop-blur-xs ${s.ring} ${ringBase} ${
         glow ? fc.glow : ""
       } ${hue} ${className ?? ""}`}
     >

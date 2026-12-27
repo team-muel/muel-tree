@@ -93,7 +93,7 @@ function RecordList({ token, panel }: { token: string; panel: Panel }) {
     <p role="status" className="my-3 text-sm text-[#cac3ed]">{notice}</p>
     {notes.length === 0 && <p className="py-6 text-center text-sm text-[#c8c4d7]">{empty}</p>}
     <ul className="space-y-3">{notes.map(n => <li key={n.id} className="rounded-xl border border-white/10 bg-[#1b1929] p-4">
-      <p className="whitespace-pre-wrap break-words text-[15px] leading-7">{n.content}</p>
+      <p className="whitespace-pre-wrap wrap-break-word text-[15px] leading-7">{n.content}</p>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[#bdb7d0]">
         <time dateTime={n.created_at}>{new Date(n.created_at).toLocaleDateString("ko-KR")}</time>
         {panel === "memos" && (target === n.id ? <span className="flex flex-wrap gap-3">

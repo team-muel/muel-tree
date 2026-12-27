@@ -118,7 +118,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
                 className={`rounded border px-2 py-0.5 text-xs transition-colors disabled:opacity-40 ${
                   preset === p
                     ? "border-sky-300/40 bg-sky-400/15 text-sky-200"
-                    : "border-white/15 text-white/55 hover:bg-white/[0.08]"
+                    : "border-white/15 text-white/55 hover:bg-white/8"
                 }`}
               >
                 {PACE_PRESETS[p].label}
@@ -126,7 +126,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
             ))}
           </div>
         ) : (
-          <span className="rounded border border-white/15 px-2 py-0.5 text-xs text-white/55">
+          <span className="rounded-sm border border-white/15 px-2 py-0.5 text-xs text-white/55">
             {PACE_PRESETS[preset].label}
             {hasOverrides ? " · 맞춤" : ""}
           </span>
@@ -145,7 +145,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
             <div
               key={key}
               className={`rounded border px-2 py-1 ${
-                overridden ? "border-sky-300/30 bg-sky-400/[0.06]" : "border-white/10 bg-black/20"
+                overridden ? "border-sky-300/30 bg-sky-400/6" : "border-white/10 bg-black/20"
               }`}
             >
               <div className="flex items-center gap-1 text-[0.625rem] uppercase tracking-wide text-white/35">
@@ -165,7 +165,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
             type="button"
             onClick={() => setAdvancedOpen((v) => !v)}
             aria-expanded={advancedOpen}
-            className="flex w-full items-center justify-between rounded border border-white/10 px-2 py-1.5 text-xs text-white/55 transition-colors hover:bg-white/[0.06]"
+            className="flex w-full items-center justify-between rounded-sm border border-white/10 px-2 py-1.5 text-xs text-white/55 transition-colors hover:bg-white/6"
           >
             <span>세부 조절{hasOverrides ? ` · 맞춤 ${Object.keys(overrides).length}` : ""}</span>
             <span aria-hidden="true">{advancedOpen ? "▴" : "▾"}</span>
@@ -189,7 +189,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
                         aria-label={`${PACE_PHASE_LABEL[key]} 줄이기`}
                         disabled={!gameJwt || pending || (clamp ? value <= clamp.min : false)}
                         onClick={() => bump(key, -1)}
-                        className="flex h-6 w-6 items-center justify-center rounded border border-white/15 text-white/60 transition-colors hover:bg-white/[0.08] disabled:opacity-30"
+                        className="flex h-6 w-6 items-center justify-center rounded-sm border border-white/15 text-white/60 transition-colors hover:bg-white/8 disabled:opacity-30"
                       >
                         −
                       </button>
@@ -201,7 +201,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
                         aria-label={`${PACE_PHASE_LABEL[key]} 늘리기`}
                         disabled={!gameJwt || pending || (clamp ? value >= clamp.max : false)}
                         onClick={() => bump(key, 1)}
-                        className="flex h-6 w-6 items-center justify-center rounded border border-white/15 text-white/60 transition-colors hover:bg-white/[0.08] disabled:opacity-30"
+                        className="flex h-6 w-6 items-center justify-center rounded-sm border border-white/15 text-white/60 transition-colors hover:bg-white/8 disabled:opacity-30"
                       >
                         +
                       </button>
@@ -214,7 +214,7 @@ export function PaceSettings({ matchId, settings, isHost, gameJwt, onError }: Pr
                   type="button"
                   onClick={resetOverrides}
                   disabled={pending}
-                  className="mt-1 w-full rounded border border-white/10 px-2 py-1 text-xs text-white/45 transition-colors hover:bg-white/[0.06] disabled:opacity-40"
+                  className="mt-1 w-full rounded-sm border border-white/10 px-2 py-1 text-xs text-white/45 transition-colors hover:bg-white/6 disabled:opacity-40"
                 >
                   프리셋 기준으로 초기화
                 </button>

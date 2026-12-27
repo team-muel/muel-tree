@@ -100,13 +100,13 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
       </h2>
 
       {/* 중앙 스포트라이트 — 처형대 위 처형 후보자 */}
-      <div className="relative mt-2 flex min-h-[11.25rem] w-full max-w-md flex-col items-center justify-end pb-4">
+      <div className="relative mt-2 flex min-h-45 w-full max-w-md flex-col items-center justify-end pb-4">
         <div
           aria-hidden="true"
-          className="gomdori-spotlight pointer-events-none absolute inset-x-[18%] top-0 bottom-2 [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] bg-gradient-to-b from-amber-200/20 via-amber-300/5 to-transparent"
+          className="gomdori-spotlight pointer-events-none absolute inset-x-[18%] top-0 bottom-2 [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] bg-linear-to-b from-amber-200/20 via-amber-300/5 to-transparent"
         />
         {candidate ? (
-          <div className="relative w-[7rem] motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700">
+          <div className="relative w-28 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700">
             <PlayerToken
               name={candidate.displayName}
               avatarUrl={candidate.avatarUrl}

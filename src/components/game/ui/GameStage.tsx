@@ -157,7 +157,7 @@ export function GameStage({
             <div
               key={p.userId}
               style={drift?.style}
-              className={`w-[5.5rem] sm:w-[6.5rem] ${drift?.className ?? ""}`}
+              className={`w-22 sm:w-26 ${drift?.className ?? ""}`}
               onClick={(e) => e.stopPropagation()} // stage 클릭 시 해제되는 흐름 방지
             >
               <PlayerToken

@@ -106,17 +106,17 @@ export function PlayerToken({
   // 그림자(grounding). 광휘(glow)가 아니라 입체감 — 의미-순간 글로우 원칙(GLOW)은 selected 에만 유지.
   const tokenBase = light
     ? "border-[#2b2118]/15 border-t-[#2b2118]/25 bg-white/70 shadow-[0_6px_16px_rgba(80,60,20,0.14)]"
-    : "border-white/15 border-t-white/30 bg-white/[0.08] shadow-[0_6px_16px_rgba(0,0,0,0.45)]";
+    : "border-white/15 border-t-white/30 bg-white/8 shadow-[0_6px_16px_rgba(0,0,0,0.45)]";
   const cardBase = light
     ? "border-[#2b2118]/10 bg-white/45 hover:bg-white/65"
-    : "border-white/10 bg-black/20 hover:bg-white/[0.06]";
+    : "border-white/10 bg-black/20 hover:bg-white/6";
   // 쓰러짐: 기울고(rotate) 살짝 가라앉으며(translate) 빛이 빠진다(grayscale).
   const deadFx = "motion-safe:rotate-12 motion-safe:translate-y-0.5 opacity-45 grayscale";
   // 지목 어포던스: "이건 누를 수 있다" — 상시 링 + 호버 리프트. 흰 글자만 떠
   // 무엇을 클릭할지 모르던 문제(2026-06-11)를 색이 아니라 형태로 해결.
   const pickFx = light
     ? "ring-1 ring-[#2b2118]/20 hover:-translate-y-0.5 hover:bg-white/75 hover:ring-[#2b2118]/45 hover:shadow-[0_10px_24px_rgba(80,60,20,0.18)]"
-    : "ring-1 ring-white/15 hover:-translate-y-0.5 hover:bg-white/[0.1] hover:ring-white/40";
+    : "ring-1 ring-white/15 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-white/40";
 
   const idleFloat = alive && idleDelayMs !== undefined;
   // chromeless 는 카드가 없는 대신 아바타가 한 단계 크다 — 무대 위 존재감.
@@ -285,14 +285,14 @@ export function PlayerToken({
       {/* 영구 추측 그라데이션 스타일 */}
       {guess === "demon" && (
         <>
-          <div className="absolute top-0 inset-x-0 h-4 bg-gradient-to-b from-black/80 to-transparent rounded-t-xl border-t border-black/40 pointer-events-none" />
-          <div className="absolute bottom-0 inset-x-0 h-4 bg-gradient-to-t from-black/80 to-transparent rounded-b-xl border-b border-black/40 pointer-events-none" />
+          <div className="absolute top-0 inset-x-0 h-4 bg-linear-to-b from-black/80 to-transparent rounded-t-xl border-t border-black/40 pointer-events-none" />
+          <div className="absolute bottom-0 inset-x-0 h-4 bg-linear-to-t from-black/80 to-transparent rounded-b-xl border-b border-black/40 pointer-events-none" />
         </>
       )}
       {guess === "angel" && (
         <>
-          <div className="absolute top-0 inset-x-0 h-4 bg-gradient-to-b from-white/30 to-transparent rounded-t-xl border-t border-white/20 pointer-events-none" />
-          <div className="absolute bottom-0 inset-x-0 h-4 bg-gradient-to-t from-white/30 to-transparent rounded-b-xl border-b border-white/20 pointer-events-none" />
+          <div className="absolute top-0 inset-x-0 h-4 bg-linear-to-b from-white/30 to-transparent rounded-t-xl border-t border-white/20 pointer-events-none" />
+          <div className="absolute bottom-0 inset-x-0 h-4 bg-linear-to-t from-white/30 to-transparent rounded-b-xl border-b border-white/20 pointer-events-none" />
         </>
       )}
 
@@ -306,7 +306,7 @@ export function PlayerToken({
               onGuessChange?.("demon");
               onToggleGuessingEdit?.();
             }}
-            className="absolute top-0 inset-x-0 h-[33.3%] bg-gradient-to-b from-black/95 to-black/75 backdrop-blur-md text-white text-[10px] font-bold flex items-center justify-center rounded-t-xl border-t border-black/50 cursor-pointer hover:from-black hover:to-black/85 transition z-20"
+            className="absolute top-0 inset-x-0 h-[33.3%] bg-linear-to-b from-black/95 to-black/75 backdrop-blur-md text-white text-[10px] font-bold flex items-center justify-center rounded-t-xl border-t border-black/50 cursor-pointer hover:from-black hover:to-black/85 transition z-20"
           >
             악마 (Black)
           </button>
@@ -317,7 +317,7 @@ export function PlayerToken({
               onGuessChange?.(null);
               onToggleGuessingEdit?.();
             }}
-            className="absolute top-[33.3%] inset-x-0 h-[33.4%] bg-white/10 backdrop-blur-md text-white/80 text-[10px] font-bold flex items-center justify-center cursor-pointer hover:bg-white/20 transition z-20 border-y border-white/[0.06]"
+            className="absolute top-[33.3%] inset-x-0 h-[33.4%] bg-white/10 backdrop-blur-md text-white/80 text-[10px] font-bold flex items-center justify-center cursor-pointer hover:bg-white/20 transition z-20 border-y border-white/6"
           >
             초기화 (Reset)
           </button>
@@ -328,7 +328,7 @@ export function PlayerToken({
               onGuessChange?.("angel");
               onToggleGuessingEdit?.();
             }}
-            className="absolute bottom-0 inset-x-0 h-[33.3%] bg-gradient-to-t from-white/95 to-white/75 backdrop-blur-md text-slate-900 text-[10px] font-bold flex items-center justify-center rounded-b-xl border-b border-white/50 cursor-pointer hover:from-white hover:to-white/85 transition z-20"
+            className="absolute bottom-0 inset-x-0 h-[33.3%] bg-linear-to-t from-white/95 to-white/75 backdrop-blur-md text-slate-900 text-[10px] font-bold flex items-center justify-center rounded-b-xl border-b border-white/50 cursor-pointer hover:from-white hover:to-white/85 transition z-20"
           >
             천사 (White)
           </button>
@@ -337,7 +337,7 @@ export function PlayerToken({
 
       <span
         style={avatarStyle}
-        className={`relative inline-flex ${avatarSize} items-center justify-center overflow-hidden rounded-full border text-base font-semibold backdrop-blur-sm transition-all duration-500 ${tokenBase} ${ink} ${
+        className={`relative inline-flex ${avatarSize} items-center justify-center overflow-hidden rounded-full border text-base font-semibold backdrop-blur-xs transition-all duration-500 ${tokenBase} ${ink} ${
           selected ? selectedGlow : ""
         } ${!alive ? deadFx : ""} ${idleFloat ? "gomdori-stage-idle" : ""}`}
       >
@@ -374,7 +374,7 @@ export function PlayerToken({
                   {eff.icon}
                 </span>
                 {/* 툴팁 오버레이 */}
-                <div className="absolute bottom-6 left-1/2 z-30 hidden w-32 -translate-x-1/2 rounded bg-slate-950/95 px-2 py-1.5 text-[10px] text-white shadow-xl ring-1 ring-white/10 group-hover:block pointer-events-none">
+                <div className="absolute bottom-6 left-1/2 z-30 hidden w-32 -translate-x-1/2 rounded-sm bg-slate-950/95 px-2 py-1.5 text-[10px] text-white shadow-xl ring-1 ring-white/10 group-hover:block pointer-events-none">
                   <div className="font-bold text-center border-b border-white/10 pb-0.5 mb-1">{eff.label}</div>
                   <div className="text-white/70 leading-4 text-center">{eff.description}</div>
                 </div>

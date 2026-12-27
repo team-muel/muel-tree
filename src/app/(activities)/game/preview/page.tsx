@@ -269,7 +269,7 @@ function PreviewSection({
   const [demoEndsAt, setDemoEndsAt] = useState(() => new Date(Date.now() + 90_000).toISOString());
   return (
     <section className="overflow-hidden rounded-lg border border-white/10 bg-black/30">
-      <div className="border-b border-white/10 bg-white/[0.02] px-5 py-3">
+      <div className="border-b border-white/10 bg-white/2 px-5 py-3">
         <div className="flex flex-wrap items-baseline gap-3">
           <span className="font-mono text-xs text-white/35">{String(index).padStart(2, "0")}</span>
           <span className="font-medium text-white">{title}</span>
@@ -277,7 +277,7 @@ function PreviewSection({
           <button
             type="button"
             onClick={() => { setDemoEndsAt(new Date(Date.now() + 90_000).toISOString()); setSweepNonce((n) => n + 1); }}
-            className="ml-auto rounded-full border border-white/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/75"
+            className="ml-auto rounded-full border border-white/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-white/45 transition-colors hover:bg-white/6 hover:text-white/75"
             title="페이즈 전환막(PhaseSweep) 재생"
           >
             전환막 ▶
@@ -334,13 +334,13 @@ export default function GamePreviewPage() {
             </p>
 
             {/* 시점·상호작용 컨트롤 */}
-            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-white/3 px-4 py-3">
               <label className="flex items-center gap-2 text-xs text-white/55">
                 내 직업
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className="rounded-md border border-white/12 bg-black/40 px-2 py-1 text-sm text-white focus:border-white/30 focus:outline-none"
+                  className="rounded-md border border-white/12 bg-black/40 px-2 py-1 text-sm text-white focus:border-white/30 focus:outline-hidden"
                 >
                   {ROLE_GROUPS.map((group) => (
                     <optgroup key={group.label} label={group.label}>
@@ -358,14 +358,14 @@ export default function GamePreviewPage() {
                 <button
                   type="button"
                   onClick={() => setAlive(true)}
-                  className={`px-3 py-1 ${alive ? "bg-emerald-400/20 text-emerald-200" : "text-white/55 hover:bg-white/[0.06]"}`}
+                  className={`px-3 py-1 ${alive ? "bg-emerald-400/20 text-emerald-200" : "text-white/55 hover:bg-white/6"}`}
                 >
                   생존
                 </button>
                 <button
                   type="button"
                   onClick={() => setAlive(false)}
-                  className={`px-3 py-1 ${!alive ? "bg-rose-400/20 text-rose-200" : "text-white/55 hover:bg-white/[0.06]"}`}
+                  className={`px-3 py-1 ${!alive ? "bg-rose-400/20 text-rose-200" : "text-white/55 hover:bg-white/6"}`}
                 >
                   사망(관전)
                 </button>

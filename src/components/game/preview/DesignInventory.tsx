@@ -39,7 +39,7 @@ type InventoryView = (typeof VIEW_TABS)[number]["id"];
 const ABILITY_STATUS = {
   live: { label: "게임 반영", cls: "border-emerald-300/25 bg-emerald-400/10 text-emerald-200" },
   partial: { label: "부분 반영", cls: "border-amber-300/25 bg-amber-400/10 text-amber-200" },
-  planned: { label: "예정", cls: "border-white/15 bg-white/[0.04] text-white/45" },
+  planned: { label: "예정", cls: "border-white/15 bg-white/4 text-white/45" },
 } as const;
 
 const PHASE_ROWS = [
@@ -154,7 +154,7 @@ function SourceList({ files }: { files: string[] }) {
   return (
     <div className="mt-3 flex flex-wrap gap-1.5 text-[0.625rem] text-white/35">
       {files.map((file) => (
-        <code key={file} className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono">
+        <code key={file} className="rounded-sm bg-white/5 px-1.5 py-0.5 font-mono">
           {file}
         </code>
       ))}
@@ -261,7 +261,7 @@ export function DesignInventory() {
 
   return (
     <section className="overflow-hidden rounded-lg border border-white/10 bg-black/25">
-      <div className="border-b border-white/10 bg-white/[0.02] px-5 py-4">
+      <div className="border-b border-white/10 bg-white/2 px-5 py-4">
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-1">
             <div className="text-xs uppercase tracking-widest text-white/35">Design Inventory</div>
@@ -287,7 +287,7 @@ export function DesignInventory() {
                 aria-selected={view === tab.id}
                 onClick={() => setView(tab.id)}
                 className={`px-3 py-1.5 transition-colors ${
-                  view === tab.id ? "bg-white/12 text-white" : "text-white/50 hover:bg-white/[0.06] hover:text-white/75"
+                  view === tab.id ? "bg-white/12 text-white" : "text-white/50 hover:bg-white/6 hover:text-white/75"
                 }`}
               >
                 {tab.label}
@@ -300,7 +300,7 @@ export function DesignInventory() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="직업, action_type, 이벤트, 모티프, 상태 검색"
-              className="w-full rounded-md border border-white/12 bg-black/35 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-white/30 focus:outline-none"
+              className="w-full rounded-md border border-white/12 bg-black/35 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-white/30 focus:outline-hidden"
             />
           </label>
         </div>
@@ -348,9 +348,9 @@ export function DesignInventory() {
                       <div className="text-white/70">{row.archetype}</div>
                       {row.meta.title ? <div className="text-[0.625rem] text-white/35">{row.meta.title}</div> : null}
                     </td>
-                    <td className="max-w-[13rem] px-4 py-3 text-white/55">{actionSummary(row.actions)}</td>
+                    <td className="max-w-52 px-4 py-3 text-white/55">{actionSummary(row.actions)}</td>
                     <td className="px-4 py-3 text-white/55">{abilityStatusSummary(row.abilities)}</td>
-                    <td className="max-w-[13rem] px-4 py-3 text-white/50">{row.visual?.motif ?? row.visual?.symbol ?? "시각 미정"}</td>
+                    <td className="max-w-52 px-4 py-3 text-white/50">{row.visual?.motif ?? row.visual?.symbol ?? "시각 미정"}</td>
                     <td className="px-4 py-3">
                       <details>
                         <summary className="cursor-pointer select-none text-white/60 hover:text-white">보기</summary>
@@ -373,7 +373,7 @@ export function DesignInventory() {
                           ) : null}
                           <div>
                             <div className="text-[0.625rem] uppercase tracking-widest text-white/35">Visual</div>
-                            <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 rounded-md bg-white/[0.04] px-2 py-1.5 font-mono text-[0.625rem] text-white/45">
+                            <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 rounded-md bg-white/4 px-2 py-1.5 font-mono text-[0.625rem] text-white/45">
                               <dt>symbol</dt><dd>{row.visual?.symbol ?? "-"}</dd>
                               <dt>색(진영)</dt><dd>{row.meta.faction} → {color.gemDark}</dd>
                               <dt>모티프</dt><dd className="break-all">{row.visual?.motif ?? "-"}</dd>
@@ -385,7 +385,7 @@ export function DesignInventory() {
                               <div className="text-[0.625rem] uppercase tracking-widest text-white/35">Actions</div>
                               <ul className="mt-1 space-y-1.5">
                                 {row.actions.map((action) => (
-                                  <li key={action.actionType} className="rounded-md bg-white/[0.04] px-2 py-1.5">
+                                  <li key={action.actionType} className="rounded-md bg-white/4 px-2 py-1.5">
                                     <span className="font-semibold text-white/70">{action.label}</span>{" "}
                                     <code className="font-mono text-white/35">{action.actionType}</code>
                                     <div className="mt-1 text-white/45">{action.prompt}</div>
@@ -399,7 +399,7 @@ export function DesignInventory() {
                               <div className="text-[0.625rem] uppercase tracking-widest text-white/35">사용 능력 · 밤 발동</div>
                               <ul className="mt-1 space-y-1.5">
                                 {row.abilities.filter((a) => !isPassiveAbilityKind(a.kind)).map((ability) => (
-                                  <li key={`${ability.kind}-${ability.name}`} className="rounded-md bg-white/[0.04] px-2 py-1.5">
+                                  <li key={`${ability.kind}-${ability.name}`} className="rounded-md bg-white/4 px-2 py-1.5">
                                     <div className="flex flex-wrap items-baseline gap-1.5">
                                       <span className="text-[0.625rem] text-white/35">{ability.kind}</span>
                                       <span className="font-semibold text-white/75">{ability.name}</span>
@@ -417,7 +417,7 @@ export function DesignInventory() {
                               <div className="text-[0.625rem] uppercase tracking-widest text-white/35">패시브 · 상시(사용 아님)</div>
                               <ul className="mt-1 space-y-1.5">
                                 {row.abilities.filter((a) => isPassiveAbilityKind(a.kind)).map((ability) => (
-                                  <li key={`${ability.kind}-${ability.name}`} className="rounded-md border border-dashed border-white/12 bg-white/[0.02] px-2 py-1.5">
+                                  <li key={`${ability.kind}-${ability.name}`} className="rounded-md border border-dashed border-white/12 bg-white/2 px-2 py-1.5">
                                     <div className="flex flex-wrap items-baseline gap-1.5">
                                       <span className="text-[0.625rem] text-white/35">{ability.kind}</span>
                                       <span className="font-medium text-white/65">{ability.name}</span>
@@ -474,7 +474,7 @@ export function DesignInventory() {
                         <summary className="cursor-pointer select-none text-white/60 hover:text-white">보기</summary>
                         <div className="mt-3 max-w-xl space-y-2 text-white/55">
                           <p>{row.detail}</p>
-                          <code className="block rounded-md bg-white/[0.04] px-2 py-1.5 font-mono text-[0.625rem] text-white/40">
+                          <code className="block rounded-md bg-white/4 px-2 py-1.5 font-mono text-[0.625rem] text-white/40">
                             {tone?.bg ?? "PHASE_TONES 미정"}
                           </code>
                           <SourceList files={["src/config/design-tokens.ts", "src/config/gomdori-rules.ts"]} />
@@ -511,10 +511,10 @@ export function DesignInventory() {
                   <td className="max-w-[18rem] px-4 py-3">
                     <code className="font-mono text-[0.625rem] text-white/45">{row.primary}</code>
                   </td>
-                  <td className="max-w-[14rem] px-4 py-3">
+                  <td className="max-w-56 px-4 py-3">
                     <code className="font-mono text-[0.625rem] text-white/45">{row.secondary}</code>
                   </td>
-                  <td className="max-w-[22rem] px-4 py-3">
+                  <td className="max-w-88 px-4 py-3">
                     <code className="font-mono text-[0.625rem] text-white/40">{row.detail}</code>
                   </td>
                 </tr>

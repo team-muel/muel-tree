@@ -116,7 +116,7 @@ export function RoleAssignPhase({ players, myPlayer, events, matchId, gameJwt }:
                   className={`flex items-start gap-3 rounded-md px-2.5 py-2.5 text-left transition ${
                     active
                       ? `${tone.bgSoft}`
-                      : "hover:bg-white/[0.045]"
+                      : "hover:bg-white/4.5"
                   }`}
                 >
                   <RoleEmblem role={roleId} size="sm" mood="dark" glow={active} className="mt-0.5" />
@@ -205,7 +205,7 @@ export function RoleAssignPhase({ players, myPlayer, events, matchId, gameJwt }:
               <div className={`text-xs font-semibold uppercase tracking-widest ${factionColor.accent}`}>같은 편</div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {allyRows.map((ally) => (
-                  <div key={ally.user_id} className="flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-3 py-2">
+                  <div key={ally.user_id} className="flex items-center gap-2 rounded-md border border-white/10 bg-white/4 px-3 py-2">
                     <RoleEmblem role={ally.role} size="sm" mood="dark" />
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-white">{ally.displayName}</div>
