@@ -28,9 +28,12 @@ export function MuelMindView({ session }: { session: ActivitySession }) {
   }
   return <main className="mx-auto min-h-full max-w-2xl px-5 py-8 text-[#f5f2ff]">
     <header className="mb-6">
-      <div className="flex items-center justify-between text-sm text-[#c7bcfd]">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-[#c7bcfd]">
         <span className="font-semibold tracking-widest">WEAVE</span>
-        <OpenActivityLink href="/weave/export" className="underline underline-offset-4">PDF 내보내기</OpenActivityLink>
+        <div className="flex flex-wrap gap-3">
+          {session.activityContext.guildId && <OpenActivityLink href="/muel/admin/member-left" className="underline underline-offset-4">서버 퇴장 로그 관리</OpenActivityLink>}
+          <OpenActivityLink href="/weave/export" className="underline underline-offset-4">PDF 내보내기</OpenActivityLink>
+        </div>
       </div>
       <h1 className="mt-4 text-3xl font-bold">내 기록</h1>
       <p className="mt-2 text-sm leading-6 text-[#c8c4d7]">이 계정에 직접 남긴 기록과 받은 글을 볼 수 있어요. 자동 기억과 서버 통계는 잠시 쉬고 있어요. <Link className="underline" href="/privacy">개인정보 안내</Link></p>

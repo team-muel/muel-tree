@@ -1,0 +1,54 @@
+name: Member-left browser QA
+
+on:
+  pull_request:
+    paths:
+      - "src/app/muel/admin/**"
+      - "src/app/api/muel/admin/member-left/**"
+      - "src/lib/muel-member-left-*.ts"
+      - "scripts/muel-member-left-browser.mjs"
+      - ".github/workflows/member-left-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: Synthetic desktop/mobile preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+      MUEL_MEMBER_LEFT_ADMIN_BRIDGE_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install pinned isolated browser harness
+        run: |
+          npm install --no-save --package-lock=false playwright@1.66.1
+          npx --no-install playwright install --with-deps chromium
+      - name: Run synthetic rendering checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run start -- --hostname 127.0.0.1 --port 3015 > /tmp/member-left-server.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:3015/muel/admin/member-left >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3015/muel/admin/member-left >/dev/null
+          node scripts/muel-member-left-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: member-left-synthetic-preview
+          path: member-left-browser-evidence
+          retention-days: 1

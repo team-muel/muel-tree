@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\" && node scripts/canon-guard.mjs && npm run test:privacy",
-    "test:privacy": "node --import tsx --test scripts/owner-routes.test.ts scripts/gemini-scope.test.ts scripts/gemini-batch-scope.test.ts scripts/muel-admin-access.test.ts",
+    "test:privacy": "node --import tsx --test scripts/owner-routes.test.ts scripts/gemini-scope.test.ts scripts/gemini-batch-scope.test.ts scripts/muel-admin-access.test.ts scripts/muel-member-left-admin.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -16,6 +16,7 @@ const sections = [
   { n: "04", title: "오늘의 질문 · 환영", detail: "기능별 설정 여부와 운영 상태" },
   { n: "05", title: "명령 · 알림", detail: "지원 명령, 운영 경고 및 권한 안내" },
   { n: "06", title: "개인정보 보호", detail: "제한 모드 및 데이터 처리 범위" },
+  { n: "07", title: "멤버 퇴장", detail: "퇴장 카드 문구·표시 항목·가상 미리보기", href: "/muel/admin/member-left" },
 ];
 const commands = [
   { name: "/반복공지", detail: "서버 관리 권한이 필요합니다." },
@@ -63,6 +64,7 @@ export default function MuelAdminPage() {
                 </div>
                 <h3 className="mt-6 text-lg font-bold">{item.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-ink/65">{item.detail}</p>
+                {item.href && <Link href={item.href} className="mt-4 inline-flex rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold hover:bg-ink/5">퇴장 모듈 열기</Link>}
               </li>
             ))}
           </ul>
