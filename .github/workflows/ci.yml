@@ -57,6 +57,7 @@ jobs:
           set -euo pipefail
           PSQL=(docker exec -i "$TEST_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1)
           "${PSQL[@]}" < supabase/migrations/005_gemini_batch_retention_bounds.sql
+          "${PSQL[@]}" < supabase/migrations/005_gemini_batch_retention_bounds.sql
           "${PSQL[@]}" < scripts/gemini-admission-retention-fixture.sql
           "${PSQL[@]}" < scripts/gemini-admission-retention.sql
           "${PSQL[@]}" -v remaining=105 < scripts/gemini-admission-retention-check.sql
