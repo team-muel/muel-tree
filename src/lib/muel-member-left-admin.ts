@@ -23,7 +23,7 @@ export type MemberLeftQueueRequest = {
 );
 type QueueResult =
   | { state: "done"; result: unknown }
-  | { state: "denied" | "failed" | "duplicate" | "timeout" | "unavailable" };
+  | { state: "denied" | "failed" | "duplicate" | "rate_limited" | "timeout" | "unavailable" };
 type Dependencies = {
   enabled(): boolean;
   allowedOrigin(req: NextRequest): boolean;
@@ -83,6 +83,9 @@ export function createMemberLeftAdmin(deps: Dependencies) {
         error: "request already submitted; read current status before any new action",
         code: "request_duplicate",
       }, 409);
+      if (result.state === "rate_limited") return privateJson({
+        error: "management queue admission limited; wait before any new action", code: "rate_limited",
+      }, 429);
       if (result.state === "timeout") return privateJson({
         error: "result not confirmed; do not automatically retry this action",
         code: "result_unconfirmed",
@@ -173,7 +176,7 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 
 type QueueInsert = MemberLeftQueueRequest & { state: "pending"; expires_at: string };
 type QueueTransport = {
-  insert(request: QueueInsert): Promise<"inserted" | "duplicate" | "unavailable">;
+  insert(request: QueueInsert): Promise<"inserted" | "duplicate" | "rate_limited" | "unavailable">;
   read(request: MemberLeftQueueRequest): Promise<{ data: unknown; failed: boolean }>;
   now(): number;
   wait(ms: number): Promise<void>;
@@ -210,6 +213,7 @@ export const submitMemberLeftRequest = createMemberLeftQueueSubmit({
     const result = await db.from("muel_member_left_admin_requests")
       .insert(request).abortSignal(AbortSignal.timeout(3000));
     if (result.error?.code === "23505") return "duplicate";
+    if (result.error?.code === "P0001" && result.error.message === "member_left_rate_limited") return "rate_limited";
     return result.error ? "unavailable" : "inserted";
   },
   async read(request) {
