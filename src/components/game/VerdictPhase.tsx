@@ -99,6 +99,8 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
       <h2 className="text-sm font-semibold uppercase tracking-widest text-amber-500">
         최후의 반론
       </h2>
+      {/* Keep the own-status control ahead of the stage, outside the floating chat and watcher opacity context. */}
+      {myPlayer && players.some(p => p.userId === myPlayer.userId) && <StatusEffectDetails effects={myEffects} />}
 
       {/* 중앙 스포트라이트 — 처형대 위 처형 후보자 */}
       <div className="relative mt-2 flex min-h-45 w-full max-w-md flex-col items-center justify-end pb-4">
@@ -123,8 +125,6 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
           <p className="relative pb-6 text-sm text-white/45">처형 후보자가 없습니다.</p>
         )}
       </div>
-
-      {candidate && myPlayer?.userId === candidateUserId && <StatusEffectDetails effects={myEffects} />}
 
       {/* 찬성/반대 투표 진행 카드 패널 (In-flow) */}
       <div className="w-full max-w-md rounded-2xl border p-5 shadow-md bg-white/70 backdrop-blur-md border-[#2b2118]/15 text-[#2b2118] text-center">
@@ -191,6 +191,7 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
           matchId={match.id}
           className="opacity-80"
           myEffects={myEffects}
+          showStatusDetails={false}
         />
       </div>
 

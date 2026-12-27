@@ -58,6 +58,7 @@ export function GameStage({
   suspicionTargetId = null,
   abilityTargetId = null,
   myEffects = [],
+  showStatusDetails = true,
 }: {
   players: PlayerSummary[];
   myUserId?: string | null;
@@ -98,6 +99,8 @@ export function GameStage({
   suspicionTargetId?: string | null;
   abilityTargetId?: string | null;
   myEffects?: string[];
+  /** A surrounding phase may own the accessible disclosure while keeping token badges. */
+  showStatusDetails?: boolean;
 }) {
   const light = mood === "light";
 
@@ -139,6 +142,8 @@ export function GameStage({
           light ? "bg-[#caa86b]/25" : "bg-indigo-300/10"
         }`}
       />
+      {/* In-flow current-player details before the grid, not a hover-only overlay. */}
+      {showStatusDetails && players.some(p => p.userId === myUserId) && <StatusEffectDetails effects={myEffects} mood={mood} />}
       <div className="relative mx-auto flex max-w-3xl flex-wrap items-end justify-center gap-3 px-2 py-4 sm:gap-4">
         {players.map((p, index) => {
           const isMe = p.userId === myUserId;
@@ -200,8 +205,6 @@ export function GameStage({
           );
         })}
       </div>
-      {/* Hover badges are only a shortcut; this independent disclosure also serves touch and keyboard. */}
-      {players.some(p => p.userId === myUserId) && <StatusEffectDetails effects={myEffects} mood={mood} />}
       {/* 차고 노는 타이머 — 지목 무대에선 끈다(조준 안정). */}
       {!selectable && timerOrbEndsAt ? <StageTimerOrb endsAt={timerOrbEndsAt} /> : null}
 
