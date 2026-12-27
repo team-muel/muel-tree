@@ -12,6 +12,7 @@ import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { submitAction } from "@/lib/game/api";
 import { getGameSupabase } from "@/lib/game/client";
 import { PlayerToken } from "@/components/game/ui/PlayerToken";
+import { StatusEffectDetails } from "@/components/game/ui/StatusEffectDetails";
 import { GameStage } from "@/components/game/ui/GameStage";
 import { TownChat } from "@/components/game/ui/TownChat";
 import { resolveMyStatusEffects } from "@/config/status-effects";
@@ -122,6 +123,8 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
           <p className="relative pb-6 text-sm text-white/45">처형 후보자가 없습니다.</p>
         )}
       </div>
+
+      {candidate && myPlayer?.userId === candidateUserId && <StatusEffectDetails effects={myEffects} />}
 
       {/* 찬성/반대 투표 진행 카드 패널 (In-flow) */}
       <div className="w-full max-w-md rounded-2xl border p-5 shadow-md bg-white/70 backdrop-blur-md border-[#2b2118]/15 text-[#2b2118] text-center">

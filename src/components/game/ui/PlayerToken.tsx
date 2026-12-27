@@ -369,12 +369,14 @@ export function PlayerToken({
               <div key={effId} className="group relative flex items-center justify-center">
                 <span
                   title={eff.label}
+                  role="img"
+                  aria-label={eff.label}
                   className={`inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-bold shadow-md cursor-help ${eff.badgeClass}`}
                 >
                   {eff.icon}
                 </span>
                 {/* 툴팁 오버레이 */}
-                <div className="absolute bottom-6 left-1/2 z-30 hidden w-32 -translate-x-1/2 rounded-sm bg-slate-950/95 px-2 py-1.5 text-[10px] text-white shadow-xl ring-1 ring-white/10 group-hover:block pointer-events-none">
+                <div aria-hidden="true" className="absolute bottom-6 left-1/2 z-30 hidden w-32 -translate-x-1/2 rounded-sm bg-slate-950/95 px-2 py-1.5 text-[10px] text-white shadow-xl ring-1 ring-white/10 group-hover:block pointer-events-none">
                   <div className="font-bold text-center border-b border-white/10 pb-0.5 mb-1">{eff.label}</div>
                   <div className="text-white/70 leading-4 text-center">{eff.description}</div>
                 </div>

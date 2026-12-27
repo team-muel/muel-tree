@@ -19,6 +19,7 @@ import type { PlayerSummary } from "@/lib/game/api";
 import type { Mood } from "@/config/design-tokens";
 import { PlayerToken } from "@/components/game/ui/PlayerToken";
 import { PlayerInspectSheet } from "@/components/game/ui/PlayerInspectSheet";
+import { StatusEffectDetails } from "@/components/game/ui/StatusEffectDetails";
 import { StageTimerOrb } from "@/components/game/ui/StageTimerOrb";
 import { useInspectGuesses } from "@/lib/game/inspect";
 
@@ -199,6 +200,8 @@ export function GameStage({
           );
         })}
       </div>
+      {/* Hover badges are only a shortcut; this independent disclosure also serves touch and keyboard. */}
+      {players.some(p => p.userId === myUserId) && <StatusEffectDetails effects={myEffects} mood={mood} />}
       {/* 차고 노는 타이머 — 지목 무대에선 끈다(조준 안정). */}
       {!selectable && timerOrbEndsAt ? <StageTimerOrb endsAt={timerOrbEndsAt} /> : null}
 
