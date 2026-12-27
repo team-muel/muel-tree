@@ -79,6 +79,12 @@ export default function Home() {
                   {service.primaryAction.label}
                 </span>
               )}
+              {"managementAction" in service && service.managementAction && (
+                <Link href={service.managementAction.href}
+                  className="inline-flex h-12 items-center rounded-full border border-ink/30 px-6 text-sm font-semibold text-ink transition hover:bg-ink/5">
+                  {service.managementAction.label} -&gt;
+                </Link>
+              )}
             </div>
             {service.note && (
               <p

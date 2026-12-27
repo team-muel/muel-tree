@@ -17,6 +17,7 @@ export type MuelService = {
     href: string | null;
   };
   note?: string;
+  managementAction?: { label: string; href: string };
 };
 
 export const services = [
@@ -34,6 +35,7 @@ export const services = [
       "bg-linear-to-br from-[#a2e61d] to-[#ffde90] text-ink",
     badgeLight: true,
     primaryAction: { label: "Discord에서 @Muel 멘션", href: null },
+    managementAction: { label: "관리 공간 (준비 중)", href: "/muel/admin" },
     note: "최근 대화는 자동으로 읽지 않아요. 필요한 내용만 질문에 넣고, 개인 정보는 빼 주세요. 처리 안내는 @Muel 개인정보로 확인하세요.",
   },
   {
