@@ -38,11 +38,20 @@ Public browser variables:
 Server-only variables:
 
 - `SUPABASE_SERVICE_ROLE_KEY`
-- `WEAVE_DISCORD_CLIENT_SECRET`
-- `GOMDORI_DISCORD_CLIENT_SECRET`
 - `TOSS_SECRET_KEY`
 
 Do not put server-only values behind a `NEXT_PUBLIC_` prefix.
+
+### Discord OAuth PKCE rollout
+
+- Both existing Activity applications (Weave and Gomdori) use the Embedded App SDK AUTHORIZE RPC with an in-memory, randomly generated S256 verifier. The exchange endpoint requires that verifier and only uses the registered application client ID; it does not accept client secrets or fall back to the previous exchange.
+- Discord supports token endpoint authentication method `none` for S256 authorization-code exchange on confidential **and** public clients. The current release does not require changing Developer Portal Public Client settings. Do not toggle the shared Muel Bot application's settings as part of this rollout.
+- Discord requires Public Client for **secretless refresh-token grants**. The current Tree Activity runtime does not expose, persist or use refresh tokens; it retains only access tokens in memory. A future refresh feature requires separate review of that setting, token rotation, storage and revocation; reauthorization remains the supported path.
+- The SDK callback returns `code` only and matches its RPC nonce; this is not a redirect callback with an echoed OAuth state. The code verifier is never persisted to storage or sent to Discord AUTHORIZE; the code challenge is sent over the SDK. Discord binds the code to that challenge, and the server submits the verifier only to Discord's token endpoint.
+- Already-authorized access tokens are not revoked by this code change. A loaded older Activity bundle that has not yet exchanged its code will receive HTTP 400 for a missing verifier and needs to reload. Test both embedded applications in actual Discord clients (web, desktop and mobile) before removing the now-unused Tree Vercel secret variables. Do not revoke shared Discord credentials or remove secrets from other applications.
+- Verify no extra OAuth scopes or new owner authority, no token/authorization-code/verifier logging, explicit first-party Origin or the selected Activity's exact Discord proxy Origin (missing and cross-Activity origins rejected), no-cache token responses, and failure without downgrade when Discord rejects the exchange. Roll back the coherent client/server deployment together if platform compatibility fails; do not add per-request secret fallback.
+
+Official references: [Discord OAuth2 (PKCE and token authentication)](https://docs.discord.com/developers/topics/oauth2), [Embedded App SDK AuthorizeRequest](https://docs.discord.com/developers/developer-tools/embedded-app-sdk#authorizerequest).
 
 ## Required Supabase State
 
