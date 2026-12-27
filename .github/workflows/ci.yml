@@ -49,3 +49,20 @@ jobs:
         run: |
           set -euo pipefail
           cat scripts/gemini-admission-acl-setup.sql supabase/migrations/004_gemini_batch_admissions.sql scripts/gemini-admission-acl-check.sql | docker exec -i "$TEST_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1
+      - name: Verify bounded retention dry-run and isolated deletes
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PSQL=(docker exec -i "$TEST_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1)
+          "${PSQL[@]}" < supabase/migrations/005_gemini_batch_retention_bounds.sql
+          "${PSQL[@]}" < scripts/gemini-admission-retention-fixture.sql
+          "${PSQL[@]}" < scripts/gemini-admission-retention.sql
+          "${PSQL[@]}" -v remaining=105 < scripts/gemini-admission-retention-check.sql
+          "${PSQL[@]}" -v apply_retention=true < scripts/gemini-admission-retention.sql
+          "${PSQL[@]}" -v remaining=5 < scripts/gemini-admission-retention-check.sql
+          "${PSQL[@]}" -v apply_retention=true < scripts/gemini-admission-retention.sql
+          "${PSQL[@]}" -v remaining=0 < scripts/gemini-admission-retention-check.sql
+          "${PSQL[@]}" -v apply_retention=true < scripts/gemini-admission-retention.sql
+          "${PSQL[@]}" -v remaining=0 < scripts/gemini-admission-retention-check.sql
