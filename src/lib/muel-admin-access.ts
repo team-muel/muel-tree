@@ -21,8 +21,8 @@ const summary = z.object({
   welcome: z.object({ configured: z.boolean(), enabled: z.boolean() }).strict(),
 }).strict();
 export type MuelAdminSummary = z.infer<typeof summary>;
-const ADMINISTRATOR = 1n << 3n;
-const MANAGE_GUILD = 1n << 5n;
+const ADMINISTRATOR = BigInt(1) << BigInt(3);
+const MANAGE_GUILD = BigInt(1) << BigInt(5);
 const MAX_AGE_MS = 30_000;
 
 function verified(value: unknown, actorId: string, guildId: string, now: number) {
@@ -33,8 +33,8 @@ function verified(value: unknown, actorId: string, guildId: string, now: number)
       || grant.verifiedAt > now || now - grant.verifiedAt > MAX_AGE_MS
       || grant.expiresAt <= now || grant.expiresAt > grant.verifiedAt + MAX_AGE_MS) return false;
   const bits = BigInt(grant.permissions);
-  if (bits > (1n << 64n) - 1n) return false;
-  return (bits & (ADMINISTRATOR | MANAGE_GUILD)) !== 0n;
+  if (bits > (BigInt(1) << BigInt(64)) - BigInt(1)) return false;
+  return (bits & (ADMINISTRATOR | MANAGE_GUILD)) !== BigInt(0);
 }
 
 type Dependencies = {
