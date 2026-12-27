@@ -1,0 +1,22 @@
+name: HR286 ESLint 10 peer compatibility proof
+on:
+  push:
+    branches:
+      - hr286/eslint10-compat-20261227
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    uses: team-muel/.github/.github/workflows/reusable-node-quality.yml@main
+    with:
+      node-version: '24'
+      package-manager: npm
+      install-command: |
+        npm view eslint-plugin-import@latest version peerDependencies --json
+        npm view eslint-plugin-jsx-a11y@latest version peerDependencies --json
+        npm view eslint-plugin-react@latest version peerDependencies --json
+        npm pkg set 'devDependencies.eslint=^10.17.0'
+        npm install --package-lock-only --strict-peer-deps --ignore-scripts --no-audit --no-fund
+        npm ci --strict-peer-deps
+      test-command: npm run lint && node --import tsx --test scripts/react19-lifecycle.test.ts
+      build-command: NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key npm run build && npm run typecheck
