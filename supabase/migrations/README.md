@@ -16,6 +16,8 @@
 | `001_rls_policies.sql` | 5/6 04:20 | ✅ public.dreams / dream_connections / service_events에 RLS 적용됨 |
 | `002_muel_profiles.sql` | 5/6 04:33 | ✅ muel_profiles / muel_profile_identities 테이블 존재 |
 | `003_gemini_operations.sql` | 5/12 05:05 | ✅ gemini_operations / gemini_webhook_events / gemini_webhook_configs 테이블 존재 |
+| `004_gemini_batch_admissions.sql` | 미적용 | 제안 및 독립 PostgreSQL CI 검증용. 운영 DB 변경 없음 (2026-12-27) |
+| `005_gemini_batch_retention_bounds.sql` | 미적용 | 제안 및 독립 PostgreSQL CI 검증용. 004, 권한·보존정책·실행 주체 별도 승인 전 실행 금지 |
 
 ## 향후 변경 시
 
