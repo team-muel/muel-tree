@@ -42,7 +42,7 @@ export type ScopeStamp = Readonly<{ digest: string; expiresAt: number }>;
 type Lookup = (subject: ScopeSubject) => Promise<unknown>;
 type Result = { ok: false; code: "scope_unverified" }
   | { ok: true; stamp: ScopeStamp; intent: "prepare_only" | "submit_once" | "reconcile_only" | "fetch_only" | "apply_only" };
-const denied: Result = { ok: false, code: "scope_unverified" };
+const denied: Result = Object.freeze({ ok: false, code: "scope_unverified" });
 const intents = {
   prepare: "prepare_only", submit: "submit_once", recover: "reconcile_only", fetch: "fetch_only", apply: "apply_only",
 } as const;

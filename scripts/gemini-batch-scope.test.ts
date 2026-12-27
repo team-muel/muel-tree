@@ -77,3 +77,19 @@ test("expiry crossing during asynchronous authority lookup fails closed", async 
   const check = createBatchScopeGuard(async()=>{t=now+5000;return grant;},()=>t);
   assert.deepEqual(await check(base,"prepare"),fail);
 });
+
+test("scope result/telemetry contain neither raw prompt nor tenant/owner/worker/source identifiers", async t => {
+  const log = t.mock.method(console, "log", ()=>undefined);
+  const warn = t.mock.method(console, "warn", ()=>undefined);
+  const error = t.mock.method(console, "error", ()=>undefined);
+  const info = t.mock.method(console, "info", ()=>undefined);
+  const check = createBatchScopeGuard(async()=>grant,()=>now);
+  const result = await check(base,"prepare");
+  assert.ok(result.ok);
+  assert.deepEqual(Object.keys(result).sort(),["intent","ok","stamp"]);
+  assert.deepEqual(Object.keys(result.stamp).sort(),["digest","expiresAt"]);
+  for (const id of ids) assert.doesNotMatch(JSON.stringify(result),new RegExp(id));
+  assert.deepEqual(await check({...base, rawPrompt:"PRIVATE", discordId:"123456789012345678"},"prepare"),fail);
+  assert.deepEqual(await createBatchScopeGuard(async()=>({...grant,privacyHoldAllowsPurpose:false}),()=>now)(base,"prepare"),fail);
+  assert.equal(log.mock.callCount()+warn.mock.callCount()+error.mock.callCount()+info.mock.callCount(),0);
+});
