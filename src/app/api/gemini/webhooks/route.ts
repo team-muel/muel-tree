@@ -5,7 +5,7 @@ import { getServerSupabase } from "@/lib/server-supabase";
 import { z } from "zod";
 
 export const runtime = "nodejs";
-const events = ["interaction.requires_action", "interaction.completed", "interaction.failed", "video.generated"] as const;
+const events = ["interaction.requires_action", "interaction.completed", "interaction.failed", "interaction.cancelled", "video.generated"] as const;
 const schema = z.object({
   name: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
   uri: z.string().max(512).optional(),

@@ -8,6 +8,7 @@ const known = {
   "video.generated": { kind: "video", status: "completed" },
   "interaction.completed": { kind: "interaction", status: "completed" },
   "interaction.failed": { kind: "interaction", status: "failed" },
+  "interaction.cancelled": { kind: "interaction", status: "cancelled" },
   "interaction.requires_action": { kind: "interaction", status: "notified" },
 } as const;
 
@@ -50,7 +51,10 @@ export async function POST(req: NextRequest) {
     const type = payload.type ?? payload.event_type;
     if (typeof type !== "string" || !Object.hasOwn(known, type)) return privateJson({ ok: true, ignored: true }, 202);
     const spec = known[type as keyof typeof known];
-    const name = extractGeminiOperationName(payload);
+    const resourceId = extractGeminiOperationName(payload);
+    // Interactions thin webhook data.id is the opaque id, not the REST path.
+    const name = spec.kind === "interaction" && resourceId && /^[A-Za-z0-9_-]{1,200}$/.test(resourceId)
+      ? "interactions/" + resourceId : resourceId;
     if (!name || !/^(?:operations\/[A-Za-z0-9_-]{1,200}|models\/[A-Za-z0-9_-]{1,100}\/operations\/[A-Za-z0-9_-]{1,200}|interactions\/[A-Za-z0-9_-]{1,200})$/.test(name)) {
       return privateJson({ ok: true, ignored: true }, 202);
     }
@@ -70,7 +74,7 @@ export async function POST(req: NextRequest) {
       .eq("webhook_id", webhookId).maybeSingle();
     if (recorded.error || !recorded.data) return privateJson({ error: "webhook unavailable" }, 503);
     if (recorded.data.event_type !== type || recorded.data.operation_name !== name) return privateJson({ error: "webhook conflict" }, 409);
-    const terminal = spec.status === "completed" || spec.status === "failed";
+    const terminal = spec.status === "completed" || spec.status === "failed" || spec.status === "cancelled";
     const change = await db.from("gemini_operations").update({
       status: spec.status, completed_at: terminal ? new Date().toISOString() : null, updated_at: new Date().toISOString(),
     }).eq("id", lookup.data.id).eq("operation_type", spec.kind).in("status", ["submitted", "running", "notified"]);

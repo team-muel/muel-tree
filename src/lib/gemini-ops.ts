@@ -93,17 +93,15 @@ export function getGeminiApiKey() {
 }
 
 export function extractGeminiOperationName(payload: Record<string, unknown>): string | null {
-  const direct = payload.operationName ?? payload.operation_name ?? payload.name ?? payload.id;
-  if (typeof direct === "string" && direct) return direct;
-
+  // Official thin envelope uses data.id. Envelope id is not the job identity.
   const data = payload.data;
-  if (data && typeof data === "object") {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
     const nested = data as Record<string, unknown>;
-    const nestedName = nested.operationName ?? nested.operation_name ?? nested.name ?? nested.id;
+    const nestedName = nested.id ?? nested.operationName ?? nested.operation_name ?? nested.name;
     if (typeof nestedName === "string" && nestedName) return nestedName;
   }
-
-  return null;
+  const direct = payload.operationName ?? payload.operation_name ?? payload.name;
+  return typeof direct === "string" && direct ? direct : null;
 }
 
 export function verifyStandardWebhook(input: {

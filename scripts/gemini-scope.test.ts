@@ -165,19 +165,28 @@ test("server-only batch admission, ownership, replay, no raw payloads, and verif
   assert.equal((await createHook(req("/api/gemini/webhooks", "POST", operator, {subscribedEvents:["batch.succeeded"]}))).status, 400);
   assert.equal((await createHook(req("/api/gemini/webhooks", "POST", operator, {}))).status, 503);
   assert.equal(calls.length, before);
-  function event(type:string, name:string, id:string) {
-    const payload = { type, operationName:name, text:"PRIVATE_WEBHOOK_BODY" };
-    const timestamp = new Date();
+  function event(type:string, name:string, id:string, ageMs=0) {
+    const payload = { type, id:"envelope-id-not-job", data:{id:name, text:"PRIVATE_WEBHOOK_BODY"} };
+    const timestamp = new Date(Date.now() - ageMs);
     const signature = new Webhook(envSecret).sign(id,timestamp,JSON.stringify(payload));
     return req("/api/gemini/webhook","POST",undefined,payload,{"webhook-id":id,"webhook-timestamp":String(Math.floor(timestamp.getTime()/1000)),"webhook-signature":signature});
   }
   assert.equal((await webhook(req("/api/gemini/webhook","POST",undefined,{type:"video.generated"}))).status,401);
+  assert.equal((await webhook(event("video.generated",providerName,"stale",6 * 60_000))).status,401);
   assert.equal((await webhook(event("batch.succeeded","batches/unknown","id-1"))).status,202);
   assert.equal(receipt,null);
   state = "submitted";
   assert.equal((await webhook(event("video.generated",providerName,"id-2"))).status,200);
   assert.equal((await webhook(event("video.generated",providerName,"id-2"))).status,200);
   assert.ok(receipt);
+  assert.doesNotMatch(JSON.stringify(receipt),/PRIVATE_WEBHOOK_BODY/);
+  // Actual documented thin interaction envelope: raw id maps to stored REST path.
+  providerName = interactionName; rowKind = "interaction"; state = "submitted";
+  assert.equal((await webhook(event("interaction.cancelled","v1_test","id-2"))).status,409);
+  assert.equal(state,"submitted");
+  receipt = null;
+  assert.equal((await webhook(event("interaction.cancelled","v1_test","id-3"))).status,200);
+  assert.equal(state,"cancelled");
   assert.doesNotMatch(JSON.stringify(receipt),/PRIVATE_WEBHOOK_BODY/);
   assert.equal(providerCount,6);
   assert.ok(calls.filter(c=>new URL(c.url).pathname.endsWith("/gemini_operations")&&c.method==="GET")

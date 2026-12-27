@@ -22,3 +22,5 @@ Provider Batch creation is not idempotent. A local unique ID is not a provider i
 No live API or billing checks; no provider model selected, no automatic paid fallback, no live migration. CI exercises synthetic authorization, scope conflicts, replay and response redaction.
 
 - https://aistudio.google.com/api-reference/interactions-api/get-interaction-by-id documents the exact legacy GET path and status enum. Scope-authorized interaction polls return only mapped status: incomplete is failed (not success); requires_action/continuation is notified, no continuation request is executed; unexpected statuses fail closed.
+
+- https://aistudio.google.com/docs/webhooks#webhook-envelope documents thin data.id event identifiers; normalize bare interaction ids to the pinned REST path and match a known stored row; no envelope id or output URI is trusted as a job identifier. Signed static callbacks only; dynamic JWKS callbacks are not enabled.
