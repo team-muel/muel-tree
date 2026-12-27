@@ -17,6 +17,7 @@ const base: ScopeSubject = {
   ownerId: ids[3], workerId: ids[4], admittedAt: now - 1000, expiresAt: now + 86_399_000,
 };
 const grant: ScopeAuthority = {
+  jobId: ids[0],
   tenantKind: "operator", tenantId: ids[1], ownerId: ids[3], workerId: ids[4], sourceId: ids[2], sourceRevision: "a".repeat(64),
   sourceClass: "public_nonpersonal_document", reuseBasis: "explicit_license_verified", personalData: false,
   purpose: "public_document_evaluation", transfer: "gemini_batch", grantId: ids[5], grantRevision: "b".repeat(64),
@@ -30,7 +31,7 @@ test("production resolver does not invent ownership or rights and rejects all ph
 });
 test("trusted metadata fixture distinguishes tenant, owner, worker, source and all private/unknown scope", async () => {
   for (const change of [
-    {tenantKind:"user"},{tenantId:ids[6]}, {ownerId:ids[6]}, {workerId:ids[6]},
+    {jobId:ids[6]}, {tenantKind:"user"},{tenantId:ids[6]}, {ownerId:ids[6]}, {workerId:ids[6]},
     {sourceId:ids[6]}, {sourceRevision:"d".repeat(64)}, {sourceClass:"dm"}, {sourceClass:"server_conversation"},
     {sourceClass:"user_memory"}, {personalData:true}, {reuseBasis:"unknown"}, {purpose:"bulk_archive"},
     {transfer:"standard"}, {revoked:true}, {privacyHoldAllowsPurpose:false}, {validUntil:now}, {validFrom:now+1},
@@ -59,7 +60,7 @@ test("reevaluate source and grant at each phase, recovery cannot resubmit, revoc
   assert.equal(reads,5);
   assert.deepEqual(await check(base,"recover"),fail);
   for (const mutation of [
-    {revoked:true},{grantRevision:"e".repeat(64)}, {sourceRevision:"d".repeat(64)},
+    {jobId:ids[6]}, {revoked:true},{grantRevision:"e".repeat(64)}, {sourceRevision:"d".repeat(64)},
     {ownerId:ids[6]}, {tenantId:ids[6]}, {workerId:ids[6]}, {validUntil:now+6000},
   ]) {
     current={...grant,...mutation};

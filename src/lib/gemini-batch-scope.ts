@@ -17,6 +17,7 @@ const subject = z.object({
 export type ScopeSubject = z.infer<typeof subject>;
 
 const authority = z.object({
+  jobId: opaque,
   tenantKind: z.enum(["server", "user", "operator"]),
   tenantId: opaque,
   ownerId: opaque,
@@ -69,7 +70,7 @@ export function createBatchScopeGuard(lookup: Lookup, time = Date.now) {
       const row = current.data, a = request.admission, checkedAt = time();
       if (!Number.isSafeInteger(checkedAt) || checkedAt < now || request.expiresAt <= checkedAt
         || (phase !== "prepare" && (!previous || previous.expiresAt <= checkedAt))) return denied;
-      if (row.tenantKind !== a.tenantKind || row.tenantId !== a.tenantId || row.ownerId !== request.ownerId
+      if (row.jobId !== a.jobId || row.tenantKind !== a.tenantKind || row.tenantId !== a.tenantId || row.ownerId !== request.ownerId
         || row.workerId !== request.workerId || row.sourceId !== a.sourceId || row.sourceRevision !== a.sourceRevision
         || row.validFrom > checkedAt || row.validUntil <= checkedAt || row.validUntil <= row.validFrom) return denied;
       const expiresAt = Math.min(request.expiresAt, row.validUntil);
