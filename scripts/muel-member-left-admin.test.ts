@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
 import {
-  createMemberLeftAdmin, createMemberLeftQueueSubmit, memberLeftOrigin, type MemberLeftQueueRequest,
+  createMemberLeftAdmin, createMemberLeftQueueSubmit, identifyMemberLeftActivity, memberLeftOrigin, type MemberLeftQueueRequest,
 } from "../src/lib/muel-member-left-admin";
 import {
   defaultMemberLeftSettings, memberLeftRead, memberLeftSave, memberLeftTemplate, renderMemberLeftTemplate,
@@ -186,4 +186,35 @@ test("queue deadline drops even well-formed late completion",async()=>{
   });
   assert.deepEqual(await submit(request),{state:"timeout"});
   assert.equal(reads,1);
+});
+
+test("real first-party bearer verifier rejects other app, mismatched user, scope and expiry; no token disclosure",async t=>{
+  const original=process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID;
+  const app="100000000000000009";
+  process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID=app;
+  let proof:{application:{id:string},user:{id:string},scopes:string[],expires:string}={
+    application:{id:app},user:{id:actor},scopes:["identify"],expires:new Date(Date.now()+60_000).toISOString(),
+  };
+  const mock=t.mock.method(globalThis,"fetch",async(input:string|URL|Request)=>{
+    const url=String(input);
+    if(url==="https://discord.com/api/users/@me")return Response.json({id:actor});
+    if(url==="https://discord.com/api/v10/oauth2/@me")return Response.json(proof);
+    throw Error("unexpected endpoint");
+  });
+  try {
+    assert.equal(await identifyMemberLeftActivity(get()),null);
+    assert.equal(mock.mock.callCount(),0);
+    const bearer=get(guild,{authorization:"Bearer synthetic-only"});
+    assert.equal(await identifyMemberLeftActivity(bearer),actor);
+    const base=proof;
+    for(const patch of [
+      {application:{id:other}}, {user:{id:other}}, {scopes:["guilds"]},
+      {expires:new Date(Date.now()-60_000).toISOString()},
+    ]){
+      proof={...base,...patch};assert.equal(await identifyMemberLeftActivity(bearer),null);
+    }
+  }finally{
+    if(original===undefined)delete process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID;
+    else process.env.NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID=original;
+  }
 });
