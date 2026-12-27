@@ -1,80 +1,46 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getGeminiApiKey, insertGeminiOperation, requireGeminiCaller } from "@/lib/gemini-ops";
+import { NextRequest } from "next/server";
+import { requireGeminiInternalCaller } from "@/lib/gemini-ops";
+import { admissionSchema, boundedJson, privateJson } from "@/lib/gemini-batch-admission";
+import { getServerSupabase } from "@/lib/server-supabase";
 
 export const runtime = "nodejs";
 
-type BatchRequest = {
-  prompts?: string[];
-  displayName?: string;
-  model?: string;
-};
-
+// Legacy arbitrary prompts are intentionally no longer accepted. This route can
+// only record a metadata-only scope review request. No provider call exists here.
 export async function POST(req: NextRequest) {
-  const caller = await requireGeminiCaller(req);
+  const caller = requireGeminiInternalCaller(req, "GEMINI_BATCH_INTERNAL_API_TOKEN");
   if (!caller.ok) return caller.response;
-
-  let body: BatchRequest;
-  try {
-    body = (await req.json()) as BatchRequest;
-  } catch {
-    return NextResponse.json({ error: "invalid JSON body" }, { status: 400 });
+  if (process.env.GEMINI_BATCH_ADMISSION_ENABLED !== "true") {
+    return privateJson({ error: "batch admission disabled" }, 503);
   }
-
-  const prompts = (body.prompts ?? []).map((prompt) => prompt.trim()).filter(Boolean);
-  if (prompts.length === 0 || prompts.length > 20) {
-    return NextResponse.json({ error: "send 1-20 prompts" }, { status: 400 });
-  }
-
-  const model = body.model?.trim() || process.env.GEMINI_BATCH_MODEL || "gemini-2.5-flash";
-  const requestBody = {
-    batch: {
-      display_name: body.displayName?.trim() || "muel-batch",
-      input_config: {
-        requests: {
-          requests: prompts.map((prompt, index) => ({
-            request: {
-              contents: [{ parts: [{ text: prompt }] }],
-            },
-            metadata: {
-              key: `muel-${index + 1}`,
-            },
-          })),
-        },
-      },
-    },
+  let body: unknown;
+  try { body = await boundedJson(req, 2048); }
+  catch { return privateJson({ error: "invalid admission body" }, 400); }
+  const parsed = admissionSchema.safeParse(body);
+  if (!parsed.success) return privateJson({ error: "invalid admission metadata" }, 400);
+  const input = parsed.data;
+  const identity = {
+    job_id: input.jobId, tenant_kind: input.tenantKind, tenant_id: input.tenantId,
+    source_id: input.sourceId, source_revision: input.sourceRevision,
   };
-
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:batchGenerateContent`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-goog-api-key": getGeminiApiKey(),
-    },
-    body: JSON.stringify(requestBody),
-  });
-  const data = (await response.json()) as Record<string, unknown>;
-
-  if (!response.ok) {
-    return NextResponse.json({ error: data }, { status: response.status });
+  try {
+    const db = getServerSupabase();
+    // A duplicate cannot overwrite scope/owner or extend the original lifetime.
+    const inserted = await db.from("gemini_batch_admissions")
+      .upsert(identity, { onConflict: "job_id", ignoreDuplicates: true });
+    if (inserted.error) return privateJson({ error: "admission unavailable" }, 503);
+    const { data, error } = await db.from("gemini_batch_admissions")
+      .select("job_id,tenant_kind,tenant_id,source_id,source_revision,state,expires_at")
+      .eq("job_id", input.jobId).maybeSingle();
+    if (error || !data) return privateJson({ error: "admission unavailable" }, 503);
+    if (data.tenant_kind !== input.tenantKind || data.tenant_id !== input.tenantId
+      || data.source_id !== input.sourceId || data.source_revision !== input.sourceRevision) {
+      return privateJson({ error: "admission conflict" }, 409);
+    }
+    if (data.state !== "blocked_scope" || Date.parse(data.expires_at) <= Date.now()
+      || !Number.isFinite(Date.parse(data.expires_at))) return privateJson({ error: "admission unavailable" }, 409);
+    return privateJson({ ok: true, jobId: input.jobId, state: "blocked_scope" }, 202);
+  } catch {
+    return privateJson({ error: "admission unavailable" }, 503);
   }
-
-  const operationName = typeof data.name === "string" ? data.name : null;
-  if (!operationName) {
-    return NextResponse.json({ error: "Gemini did not return a batch operation name", response: data }, { status: 502 });
-  }
-
-  const row = await insertGeminiOperation({
-    kind: "batch",
-    operationName,
-    model,
-    prompt: prompts.join("\n---\n").slice(0, 8000),
-    request: requestBody,
-    discordUser: caller.discordUser,
-  });
-
-  return NextResponse.json({
-    ok: true,
-    operationName,
-    operation: row,
-  });
 }

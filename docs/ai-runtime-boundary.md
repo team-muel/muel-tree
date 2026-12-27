@@ -80,3 +80,10 @@ configuration:
 
 Do not make `muel-tree` choose chat/heavy assistant models unless a product
 route explicitly needs that behavior.
+
+## Batch scope gate (P0)
+
+See [Gemini batch scope pre-integration](gemini-batch-p0.md). The legacy
+arbitrary-prompt Batch facade is closed. Internal metadata-only admission is
+held by default, blocked_scope is not consent, and provider submit/fetch/apply
+must remain disabled until source/tenant/consent verification is implemented.

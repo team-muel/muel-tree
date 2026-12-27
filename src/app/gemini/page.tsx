@@ -10,14 +10,14 @@ const capabilities = [
   },
   {
     name: "Batch generation",
-    status: "API ready",
-    body: "Small prompt batches can be submitted asynchronously and recorded in Supabase for later retrieval.",
+    status: "Held for scope review",
+    body: "Provider submissions are disabled. Internal metadata-only admission is prepared; source ownership and consent must be verified before execution.",
     endpoint: "POST /api/gemini/batch",
   },
   {
     name: "Webhook receiver",
     status: "Receiver ready",
-    body: "Gemini operation events are stored idempotently with webhook-id and can update matching operation rows.",
+    body: "Verified non-batch events update matching operations using metadata-only receipts; unscoped batch events are ignored.",
     endpoint: "POST /api/gemini/webhook",
   },
   {
@@ -73,16 +73,14 @@ export default function GeminiPage() {
             <h2 className="text-2xl font-bold">Operational guardrails</h2>
             <div className="mt-5 grid gap-4 text-sm leading-relaxed text-white/60 md:grid-cols-3">
               <p>
-                Cost-bearing endpoints require Discord auth or an internal
-                bearer token. They are not anonymous public endpoints.
+                Batch admission is server-only and disabled by default. Existing video operation status is owner-scoped.
               </p>
               <p>
                 Webhook verification is enabled with GEMINI_WEBHOOK_SECRET. In
                 production, unsigned events are rejected by default.
               </p>
               <p>
-                Supabase keeps both the submitted operation and every webhook
-                event, so Discord messages can reference durable job state.
+                New webhook receipts retain only operation metadata, not source text or generated content.
               </p>
             </div>
           </section>

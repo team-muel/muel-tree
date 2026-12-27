@@ -26,3 +26,26 @@ jobs:
       # Placeholder public env; no secrets are needed to compile.
       # Run the independent TypeScript check after Next writes its generated types.
       build-command: NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key npm run build && npm run typecheck
+
+  gemini-admission-acl:
+    name: Gemini admission ACL (isolated PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify proposed migration against permissive default grants
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat scripts/gemini-admission-acl-setup.sql supabase/migrations/004_gemini_batch_admissions.sql scripts/gemini-admission-acl-check.sql | docker exec -i "$TEST_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1
