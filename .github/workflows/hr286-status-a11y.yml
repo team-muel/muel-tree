@@ -1,0 +1,113 @@
+name: HR286 status effect touch and keyboard proof
+on:
+  push:
+    branches:
+      - hr286/tailwind-status-a11y-20261227
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm install --prefix /tmp/hr286-browser --no-save --no-package-lock playwright
+      - name: Build synthetic game stage and verdict fixture
+        run: |
+          mkdir -p src/app/hr286-status-fixture
+          cat >src/app/hr286-status-fixture/page.tsx <<'FIXTURE'
+          "use client";
+          import { useState } from "react";
+          import { GameStage } from "@/components/game/ui/GameStage";
+          import { VerdictPhase } from "@/components/game/VerdictPhase";
+          import { MOCK_MATCH, MOCK_PLAYERS, MOCK_USER_ID } from "@/config/preview-fixtures";
+          export default function StatusFixture() {
+            const [selected, setSelected] = useState("");
+            const [candidate, setCandidate] = useState(MOCK_USER_ID);
+            const other = MOCK_PLAYERS[1]!.userId;
+            return <main>
+              <section id="stage">
+                <GameStage players={MOCK_PLAYERS.slice(0,3)} myUserId={MOCK_USER_ID}
+                  selectable onSelect={setSelected} selectedId={selected}
+                  myEffects={["sealed","protected","sealed","__proto__","unknown"]}/>
+                <output id="selected">{selected || "none"}</output>
+              </section>
+              <section id="verdict">
+                <button id="switch-candidate" onClick={() => setCandidate(other)}>switch candidate</button>
+                <VerdictPhase match={{...MOCK_MATCH,status:"verdict",engineState:{verdict:{candidateUserId:candidate}}}}
+                  players={MOCK_PLAYERS.slice(0,3)} myPlayer={MOCK_PLAYERS[0]!} gameJwt=""
+                  events={[{id:"fixture",event_type:"silenced"}]}/>
+              </section>
+            </main>;
+          }
+          FIXTURE
+          npm run build
+      - name: Actual touch-only and keyboard disclosure routes
+        run: |
+          set -eu
+          npm run start -- --port 3100 > /tmp/hr286-status.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:3100/hr286-status-fixture >/dev/null && break; sleep 1; done
+          export CHROME="$(command -v google-chrome || command -v chromium || command -v google-chrome-stable)"
+          node <<'BROWSER'
+          const assert = require('node:assert/strict');
+          const {chromium}=require('/tmp/hr286-browser/node_modules/playwright');
+          const origin='http://127.0.0.1:3100';
+          (async()=>{
+            const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME,args:['--no-sandbox']});
+            for(const touch of [true,false]){
+              const page=await browser.newPage(touch?{viewport:{width:360,height:800},hasTouch:true,isMobile:true}:{viewport:{width:1280,height:900}});
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              await page.route('**/*',r=>{
+                const u=new URL(r.request().url());
+                if(u.origin!==origin)return r.abort();
+                if(u.pathname.startsWith('/api/'))return r.fulfill({status:401,json:{error:'fixture only'}});
+                return r.continue();
+              });
+              await page.routeWebSocket('**/*',ws=>ws.close());
+              await page.goto(origin+'/hr286-status-fixture');
+              const media=await page.evaluate(()=>matchMedia('(hover: none)').matches);
+              if(touch) assert.equal(media,true);
+              const stage=page.locator('#stage'),verdict=page.locator('#verdict');
+              const stageSummary=stage.locator('summary');
+              const stageDetails=stage.locator('details');
+              await stageSummary.waitFor();
+              assert.equal(await stageSummary.textContent(),'내 상태 상세 (2)');
+              assert.equal(await stageDetails.getAttribute('open'),null);
+              assert.equal(await page.locator('button details, button summary').count(),0);
+              const position=await stageDetails.evaluate(el=>getComputedStyle(el).position);
+              assert.notEqual(position,'absolute');assert.notEqual(position,'fixed');
+              const selectionBefore=await page.locator('#selected').textContent();
+              if(touch) await stageSummary.tap(); else {await stageSummary.focus();assert.equal(await stageSummary.evaluate(el=>document.activeElement===el),true);await page.keyboard.press('Enter');}
+              await stage.getByText('밤에 능동 능력을 시전할 수 없는 상태입니다.').waitFor();
+              await stage.getByText('밤 동안 가해지는 처치 효과로부터 보호받습니다.').waitFor();
+              assert.equal(await page.locator('#selected').textContent(),selectionBefore,'detail activation must not select a token');
+              if(touch) await stageSummary.tap(); else await page.keyboard.press('Space');
+              await stage.getByText('밤에 능동 능력을 시전할 수 없는 상태입니다.').waitFor({state:'hidden'});
+              assert.equal(await stageDetails.getAttribute('open'),null);
+              assert.equal(await verdict.locator('summary').count(),1,'own candidate details must not duplicate watcher details');
+              const verdictSummary=verdict.locator('summary');
+              if(touch) await verdictSummary.tap(); else {await verdictSummary.focus();await page.keyboard.press('Enter');}
+              await verdict.getByText('밤에 능동 능력을 시전할 수 없는 상태입니다.').waitFor();
+              await verdict.locator('#switch-candidate').click();
+              assert.equal(await verdict.locator('summary').count(),1,'own watcher details only after candidate changes');
+              if(!(await verdict.locator('details').getAttribute('open')!==null)){
+                if(touch) await verdict.locator('summary').tap(); else {await verdict.locator('summary').focus();await page.keyboard.press('Enter');}
+              }
+              await verdict.getByText('밤에 능동 능력을 시전할 수 없는 상태입니다.').waitFor();
+              assert.deepEqual(errors,[]);
+              console.log('PASS '+(touch?'touch-only hover:none':'keyboard focus Enter/Space')+': stage + verdict candidate/watcher, known unique effects, no nested control, no token selection, in-flow detail, no page errors');
+              await page.close();
+            }
+            await browser.close();
+          })().catch(error=>{console.error(error);process.exit(1)});
+          BROWSER
