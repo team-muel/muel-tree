@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getActivity } from "@/config/activities";
-import { forbiddenOrigin, isAllowedOrigin } from "@/lib/request-security";
+import { isAllowedOrigin } from "@/lib/request-security";
 import { privateJson } from "@/lib/owner-route";
 
 const exchange = z.strictObject({
@@ -11,7 +11,8 @@ const exchange = z.strictObject({
 });
 
 export async function POST(req: NextRequest) {
-  if (!isAllowedOrigin(req)) return forbiddenOrigin();
+  const origin = req.headers.get("origin");
+  if (!origin || !isAllowedOrigin(req)) return privateJson({ error: "forbidden origin" }, 403);
   const body = exchange.safeParse(await req.json().catch(() => null));
   if (!body.success) return privateJson({ error: "invalid authorization request" }, 400);
   const { code, activitySlug, code_verifier } = body.data;
@@ -19,6 +20,11 @@ export async function POST(req: NextRequest) {
   if (!activity) return privateJson({ error: "unknown activity" }, 400);
   if (!activity.discordClientId) {
     return privateJson({ error: "activity unavailable" }, 503);
+  }
+  // Keep explicit first-party origins for dev/production; a different Discord
+  // Activity must not use this Activity's configured OAuth client ID.
+  if (origin.endsWith(".discordsays.com") && origin !== `https://${activity.discordClientId}.discordsays.com`) {
+    return privateJson({ error: "forbidden origin" }, 403);
   }
 
   try {

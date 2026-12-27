@@ -14,10 +14,10 @@ async function POST(req: NextRequest) {
 const code = "synthetic-auth-code";
 const verifier = "a".repeat(64);
 
-function request(data: unknown, origin = "https://111111111111111111.discordsays.com") {
+function request(data: unknown, origin: string | null = "https://111111111111111111.discordsays.com") {
   return new NextRequest("https://muel-tree.vercel.app/api/discord/token", {
     method: "POST",
-    headers: { origin, "Content-Type": "application/json" },
+    headers: { ...(origin ? { origin } : {}), "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
 }
@@ -59,7 +59,11 @@ test("rejects legacy, malformed, injected, unknown-activity and cross-origin exc
     assert.doesNotMatch(await res.text(), /synthetic-auth-code|not-accepted/);
   }
   assert.equal((await POST(request({ ...valid, activitySlug: "gomdori-mafia" }))).status, 503);
-  assert.equal((await POST(request(valid, "https://untrusted.invalid"))).status, 403);
+  for (const origin of [null, "null", "https://untrusted.invalid", "https://222222222222222222.discordsays.com", "https://111111111111111111.discordsays.com.untrusted.invalid"]) {
+    const response = await POST(request(valid, origin));
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+  }
   assert.equal(mock.mock.callCount(), 0);
 });
 
@@ -81,11 +85,13 @@ test("successful exchange uses none authentication, registered client and verifi
     });
     return Response.json({ access_token: "synthetic-access", refresh_token: "synthetic-refresh", scope: "identify", expires_in: 60 });
   });
-  const res = await POST(request({ code, activitySlug: "weave", code_verifier: verifier }));
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(await res.json(), { access_token: "synthetic-access" });
-  assert.equal(mock.mock.callCount(), 1);
+  for (const origin of ["https://111111111111111111.discordsays.com", "https://muel-tree.vercel.app", "http://localhost:3000"]) {
+    const res = await POST(request({ code, activitySlug: "weave", code_verifier: verifier }, origin));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await res.json(), { access_token: "synthetic-access" });
+  }
+  assert.equal(mock.mock.callCount(), 3);
 });
 
 test("rejected verifier/code, provider failures, and invalid token responses are fail-closed with no secret retry", async (t) => {

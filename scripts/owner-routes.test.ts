@@ -67,7 +67,11 @@ test("invalid OAuth input never reaches Discord or echoes the code", async t => 
   const { POST: exchange } = await import("../src/app/api/discord/token/route");
   const fetch = t.mock.method(globalThis, "fetch", async () => { throw Error(); });
   for (const data of [null, { code: "sensitive-code", activitySlug: "unknown" }, { code: 42, activitySlug: "weave" }]) {
-    const res = await exchange(request("POST", data));
+    const res = await exchange(new NextRequest("https://muel-tree.vercel.app/api/discord/token", {
+      method: "POST",
+      headers: { origin: "https://muel-tree.vercel.app" },
+      body: JSON.stringify(data),
+    }));
     assert.equal(res.status, 400);
     assert.doesNotMatch(await res.text(), /sensitive-code/);
     assert.equal(res.headers.get("cache-control"), "private, no-store");
