@@ -247,6 +247,7 @@ export function PlayerToken({
         }
       : undefined;
 
+  const knownEffects = [...new Set(effects)].filter(id => Object.hasOwn(STATUS_EFFECTS, id));
   const body = (
     <>
       {/* 낙인 (Stamps) */}
@@ -360,9 +361,9 @@ export function PlayerToken({
         ) : null}
       </span>
       {/* 상태 이상 뱃지 목록 (하드코딩 배제) */}
-      {effects.length > 0 && (
+      {knownEffects.length > 0 && (
         <div className="mt-1.5 flex flex-wrap justify-center gap-1">
-          {effects.map((effId) => {
+          {knownEffects.map((effId) => {
             const eff = STATUS_EFFECTS[effId];
             if (!eff) return null;
             return (
