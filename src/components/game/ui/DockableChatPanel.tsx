@@ -111,7 +111,7 @@ export function DockableChatPanel({
             onClick={() => setOpen((o) => !o)}
             aria-expanded={open}
             aria-label={open ? "채팅 접기" : "채팅 펼치기"}
-            className="flex h-6 w-6 items-center justify-center rounded text-xs text-white/45 transition hover:bg-white/10 hover:text-white/80"
+            className="flex h-6 w-6 items-center justify-center rounded-sm text-xs text-white/45 transition hover:bg-white/10 hover:text-white/80"
           >
             <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           </button>

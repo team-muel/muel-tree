@@ -60,7 +60,7 @@ export function PlayerInspectSheet({
   return (
     <SettingsSheet open={open} onClose={onClose} title={`${name} — 정체 추측`}>
       <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/[0.06] text-sm font-semibold text-white">
+        <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/6 text-sm font-semibold text-white">
           {avatarUrl ? (
             <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
           ) : (
@@ -84,7 +84,7 @@ export function PlayerInspectSheet({
                 aria-pressed={active}
                 onClick={() => setFaction(active ? "" : f.id)}
                 className={`flex-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
-                  active ? f.cls : "border-white/12 text-white/55 hover:bg-white/[0.06]"
+                  active ? f.cls : "border-white/12 text-white/55 hover:bg-white/6"
                 }`}
               >
                 {f.label}
@@ -101,7 +101,7 @@ export function PlayerInspectSheet({
         <select
           value={role}
           onChange={(e) => setRole(e.target.value)}
-          className="mt-1.5 w-full rounded-md border border-white/12 bg-black/30 px-3 py-2 text-sm text-white focus:border-white/30 focus:outline-none"
+          className="mt-1.5 w-full rounded-md border border-white/12 bg-black/30 px-3 py-2 text-sm text-white focus:border-white/30 focus:outline-hidden"
         >
           <option value="">미정</option>
           {GUESSABLE.map(([id, r]) => (
@@ -121,7 +121,7 @@ export function PlayerInspectSheet({
           onChange={(e) => setMemo(e.target.value)}
           rows={3}
           placeholder="근거·행동 패턴을 적어두세요"
-          className="mt-1.5 w-full resize-none rounded-md border border-white/12 bg-black/30 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-white/30 focus:outline-none"
+          className="mt-1.5 w-full resize-none rounded-md border border-white/12 bg-black/30 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-white/30 focus:outline-hidden"
         />
       </label>
 

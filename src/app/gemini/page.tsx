@@ -51,7 +51,7 @@ export default function GeminiPage() {
             {capabilities.map((item) => (
               <section
                 key={item.name}
-                className="border border-white/12 bg-white/[0.04] p-6"
+                className="border border-white/12 bg-white/4 p-6"
               >
                 <div className="flex items-start justify-between gap-4">
                   <h2 className="text-2xl font-bold">{item.name}</h2>
@@ -69,7 +69,7 @@ export default function GeminiPage() {
             ))}
           </div>
 
-          <section className="mt-12 border border-white/12 bg-white/[0.04] p-6">
+          <section className="mt-12 border border-white/12 bg-white/4 p-6">
             <h2 className="text-2xl font-bold">Operational guardrails</h2>
             <div className="mt-5 grid gap-4 text-sm leading-relaxed text-white/60 md:grid-cols-3">
               <p>

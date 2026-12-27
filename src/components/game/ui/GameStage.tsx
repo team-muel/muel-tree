@@ -19,6 +19,7 @@ import type { PlayerSummary } from "@/lib/game/api";
 import type { Mood } from "@/config/design-tokens";
 import { PlayerToken } from "@/components/game/ui/PlayerToken";
 import { PlayerInspectSheet } from "@/components/game/ui/PlayerInspectSheet";
+import { StatusEffectDetails } from "@/components/game/ui/StatusEffectDetails";
 import { StageTimerOrb } from "@/components/game/ui/StageTimerOrb";
 import { useInspectGuesses } from "@/lib/game/inspect";
 
@@ -57,6 +58,7 @@ export function GameStage({
   suspicionTargetId = null,
   abilityTargetId = null,
   myEffects = [],
+  showStatusDetails = true,
 }: {
   players: PlayerSummary[];
   myUserId?: string | null;
@@ -97,6 +99,8 @@ export function GameStage({
   suspicionTargetId?: string | null;
   abilityTargetId?: string | null;
   myEffects?: string[];
+  /** A surrounding phase may own the accessible disclosure while keeping token badges. */
+  showStatusDetails?: boolean;
 }) {
   const light = mood === "light";
 
@@ -138,6 +142,8 @@ export function GameStage({
           light ? "bg-[#caa86b]/25" : "bg-indigo-300/10"
         }`}
       />
+      {/* In-flow current-player details before the grid, not a hover-only overlay. */}
+      {showStatusDetails && players.some(p => p.userId === myUserId) && <StatusEffectDetails effects={myEffects} mood={mood} />}
       <div className="relative mx-auto flex max-w-3xl flex-wrap items-end justify-center gap-3 px-2 py-4 sm:gap-4">
         {players.map((p, index) => {
           const isMe = p.userId === myUserId;
@@ -157,7 +163,7 @@ export function GameStage({
             <div
               key={p.userId}
               style={drift?.style}
-              className={`w-[5.5rem] sm:w-[6.5rem] ${drift?.className ?? ""}`}
+              className={`w-22 sm:w-26 ${drift?.className ?? ""}`}
               onClick={(e) => e.stopPropagation()} // stage 클릭 시 해제되는 흐름 방지
             >
               <PlayerToken

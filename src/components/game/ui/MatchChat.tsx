@@ -180,7 +180,7 @@ export function MatchChat({
     const isGhost = chat.channel === "dead";
     const bubble = (
       <div
-        className={`max-w-full break-words rounded-lg px-3 py-2 text-sm shadow-sm ${
+        className={`max-w-full wrap-break-word rounded-lg px-3 py-2 text-sm shadow-xs ${
           isMe
             ? `rounded-tr-sm ${isGhost ? "bg-violet-500/30 text-violet-50 ring-1 ring-violet-300/25" : mineBubble}`
             : `rounded-tl-sm ${isGhost ? "bg-violet-500/20 text-violet-100 ring-1 ring-violet-400/25" : theirBubble}`
@@ -250,12 +250,12 @@ export function MatchChat({
               placeholder={placeholder}
               aria-label="채팅 메시지"
               maxLength={2000}
-              className="min-w-0 flex-1 rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-sm border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:outline-hidden"
             />
             <button
               type="submit"
               disabled={!message.trim()}
-              className={`whitespace-nowrap rounded px-3 text-sm font-medium disabled:opacity-50 ${sendColor}`}
+              className={`whitespace-nowrap rounded-sm px-3 text-sm font-medium disabled:opacity-50 ${sendColor}`}
             >
               전송
             </button>

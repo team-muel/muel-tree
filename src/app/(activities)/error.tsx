@@ -13,7 +13,7 @@ export default function ActivityError({ reset }: { error: Error & { digest?: str
       <button
         type="button"
         onClick={reset}
-        className="mt-6 rounded-md border border-white/20 px-4 py-2 text-sm text-white/80 transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+        className="mt-6 rounded-md border border-white/20 px-4 py-2 text-sm text-white/80 transition hover:bg-white/5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/40"
       >
         다시 시도
       </button>

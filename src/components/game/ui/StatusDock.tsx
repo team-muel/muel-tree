@@ -163,7 +163,7 @@ export function StatusDock({
             <button
               type="button"
               onClick={() => setCodexOpen(true)}
-              className="mt-3 flex w-full items-center justify-between rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-white/55 transition-colors hover:bg-white/[0.06] hover:text-white/80"
+              className="mt-3 flex w-full items-center justify-between rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-white/55 transition-colors hover:bg-white/6 hover:text-white/80"
             >
               <span>직업 도감 — 전체 직업·능력 보기</span>
               <span aria-hidden="true">→</span>
@@ -188,9 +188,9 @@ export function StatusDock({
               onClick={() => setExpandedValue(!expandedValue)}
               aria-expanded={open}
               aria-label="내 직업 보기"
-              className="flex min-w-0 shrink items-center gap-2.5 rounded-xl px-1 py-0.5 transition-colors hover:bg-white/[0.06]"
+              className="flex min-w-0 shrink items-center gap-2.5 rounded-xl px-1 py-0.5 transition-colors hover:bg-white/6"
             >
-              <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-base font-semibold text-white">
+              <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/6 text-base font-semibold text-white">
                 <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full">
                   {myAvatarUrl ? (
                     <img src={myAvatarUrl} alt="" className="h-full w-full object-cover" />
@@ -205,7 +205,7 @@ export function StatusDock({
               </span>
               <span className="flex min-w-0 flex-col items-start leading-tight">
                 <span className="flex min-w-0 items-center gap-1">
-                  <span className="max-w-[9rem] truncate text-[0.9375rem] font-semibold text-white">
+                  <span className="max-w-36 truncate text-[0.9375rem] font-semibold text-white">
                     {myName ?? "나"}
                   </span>
                   <svg
@@ -221,7 +221,7 @@ export function StatusDock({
                     <path d="m6 9 6 6 6-6" />
                   </svg>
                 </span>
-                <span className={`max-w-[9rem] truncate text-xs font-medium ${factionAccent}`}>
+                <span className={`max-w-36 truncate text-xs font-medium ${factionAccent}`}>
                   {roleLabel(myRole)}
                 </span>
               </span>

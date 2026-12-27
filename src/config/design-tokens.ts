@@ -34,7 +34,7 @@ export const MOOD = {
     panelStrong:
       "rounded-2xl border border-[#2b2118]/15 bg-white/70 backdrop-blur-xl shadow-[0_12px_40px_rgba(80,60,20,0.14)]",
     // 메타 칩: 테두리 없는 잔잔한 알약 — 촌스러운 테두리 알약 제거(2026-06-16 결정 유지).
-    chip: "bg-[#2b2118]/[0.05] text-[#5c4d3c]",
+    chip: "bg-[#2b2118]/5 text-[#5c4d3c]",
   },
   dark: {
     heading: "text-white",
@@ -42,10 +42,10 @@ export const MOOD = {
     faint: "text-white/40",
     hairline: "border-white/10",
     panel:
-      "rounded-2xl border border-white/10 border-t-white/20 bg-white/[0.05] backdrop-blur-md",
+      "rounded-2xl border border-white/10 border-t-white/20 bg-white/5 backdrop-blur-md",
     panelStrong:
       "rounded-2xl border border-white/15 border-t-white/25 bg-[#171425]/80 backdrop-blur-xl shadow-[0_0_40px_rgba(99,102,241,0.10)]",
-    chip: "bg-white/[0.06] text-white/70",
+    chip: "bg-white/6 text-white/70",
   },
 } as const;
 
@@ -112,58 +112,58 @@ export const FACTION_COLORS = {
 export const PHASE_TONES = {
   /** 진입(랜딩) — 로비와 같은 따뜻한 심야. StatusDock 은 뜨지 않는다. */
   landing: {
-    bg: "bg-gradient-to-b from-[#121019] via-[#0f0d16] to-[#0b0a11]",
+    bg: "bg-linear-to-b from-[#121019] via-[#0f0d16] to-[#0b0a11]",
     accent: "text-white/40",
     mood: "dark",
   },
   lobby: {
-    bg: "bg-gradient-to-b from-[#121019] via-[#0f0d16] to-[#0b0a11]",
+    bg: "bg-linear-to-b from-[#121019] via-[#0f0d16] to-[#0b0a11]",
     accent: "text-white/40",
     mood: "dark",
   },
   role_assign: {
-    bg: "bg-gradient-to-b from-[#0e0c16] via-[#0b0915] to-[#070610]",
+    bg: "bg-linear-to-b from-[#0e0c16] via-[#0b0915] to-[#070610]",
     accent: "text-amber-200/80",
     mood: "dark",
   },
   night: {
-    bg: "bg-gradient-to-b from-[#070713] via-[#0a0a18] to-[#05050d]",
+    bg: "bg-linear-to-b from-[#070713] via-[#0a0a18] to-[#05050d]",
     accent: "text-indigo-300/80",
     mood: "dark",
   },
   night_suspect: {
-    bg: "bg-gradient-to-b from-[#080816] via-[#0b0a1c] to-[#06060f]",
+    bg: "bg-linear-to-b from-[#080816] via-[#0b0a1c] to-[#06060f]",
     accent: "text-indigo-300/80",
     mood: "dark",
   },
   // 상호추리(하브레터스<->악마) 전용 페이즈 - 의심과 같은 깊은 밤 톤.
   night_deduce: {
-    bg: "bg-gradient-to-b from-[#080816] via-[#0b0a1c] to-[#06060f]",
+    bg: "bg-linear-to-b from-[#080816] via-[#0b0a1c] to-[#06060f]",
     accent: "text-indigo-300/80",
     mood: "dark",
   },
   night_resolve: {
-    bg: "bg-gradient-to-b from-[#0a0a14] to-[#07070f]",
+    bg: "bg-linear-to-b from-[#0a0a14] to-[#07070f]",
     accent: "text-white/40",
     mood: "dark",
   },
   day: {
-    bg: "bg-gradient-to-b from-[#f7f1e3] via-[#f3ead7] to-[#e7d9bf]",
+    bg: "bg-linear-to-b from-[#f7f1e3] via-[#f3ead7] to-[#e7d9bf]",
     accent: "text-amber-700",
     mood: "light",
   },
   vote: {
-    bg: "bg-gradient-to-b from-[#f3e3c2] via-[#eccfa4] to-[#d8af80]",
+    bg: "bg-linear-to-b from-[#f3e3c2] via-[#eccfa4] to-[#d8af80]",
     accent: "text-amber-800",
     mood: "light",
   },
   verdict: {
-    bg: "bg-gradient-to-b from-[#1a0d12] via-[#150a0e] to-[#0c0608]",
+    bg: "bg-linear-to-b from-[#1a0d12] via-[#150a0e] to-[#0c0608]",
     accent: "text-rose-300/80",
     mood: "dark",
   },
   ended: {
-    bg: "bg-gradient-to-b from-[#0d0b14] via-[#120f1c] to-[#080711]",
+    bg: "bg-linear-to-b from-[#0d0b14] via-[#120f1c] to-[#080711]",
     accent: "text-white/50",
     mood: "dark",
   },

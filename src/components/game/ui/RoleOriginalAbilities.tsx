@@ -38,8 +38,8 @@ export function RoleOriginalAbilities({
       ? "rounded-md border border-white/10 bg-black/15 px-2.5 py-2"
       : "rounded-lg border border-white/10 bg-black/20 px-3 py-2");
   const passiveItem = compact
-    ? "rounded-md border border-dashed border-white/10 bg-white/[0.02] px-2.5 py-2"
-    : "rounded-md border border-dashed border-white/12 bg-white/[0.02] px-3 py-2";
+    ? "rounded-md border border-dashed border-white/10 bg-white/2 px-2.5 py-2"
+    : "rounded-md border border-dashed border-white/12 bg-white/2 px-3 py-2";
   const headClass = "text-[0.6875rem] font-semibold uppercase tracking-widest";
   const subHeadClass = "text-[0.5625rem] tracking-wide text-white/30";
   const kindClass = "text-[0.625rem] font-semibold uppercase tracking-widest";

@@ -38,7 +38,7 @@ export function SettingsSheet({
         type="button"
         aria-label="설정 닫기"
         onClick={onClose}
-        className="absolute inset-0 bg-black/55 backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+        className="absolute inset-0 bg-black/55 backdrop-blur-xs motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
       />
       <div
         role="dialog"
@@ -52,7 +52,7 @@ export function SettingsSheet({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 text-white/55 transition-colors hover:bg-white/8 hover:text-white"
           >
             ✕
           </button>

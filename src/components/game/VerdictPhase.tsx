@@ -12,6 +12,7 @@ import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { submitAction } from "@/lib/game/api";
 import { getGameSupabase } from "@/lib/game/client";
 import { PlayerToken } from "@/components/game/ui/PlayerToken";
+import { StatusEffectDetails } from "@/components/game/ui/StatusEffectDetails";
 import { GameStage } from "@/components/game/ui/GameStage";
 import { TownChat } from "@/components/game/ui/TownChat";
 import { resolveMyStatusEffects } from "@/config/status-effects";
@@ -98,15 +99,17 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
       <h2 className="text-sm font-semibold uppercase tracking-widest text-amber-500">
         최후의 반론
       </h2>
+      {/* Keep the own-status control ahead of the stage, outside the floating chat and watcher opacity context. */}
+      {myPlayer && players.some(p => p.userId === myPlayer.userId) && <StatusEffectDetails effects={myEffects} />}
 
       {/* 중앙 스포트라이트 — 처형대 위 처형 후보자 */}
-      <div className="relative mt-2 flex min-h-[11.25rem] w-full max-w-md flex-col items-center justify-end pb-4">
+      <div className="relative mt-2 flex min-h-45 w-full max-w-md flex-col items-center justify-end pb-4">
         <div
           aria-hidden="true"
-          className="gomdori-spotlight pointer-events-none absolute inset-x-[18%] top-0 bottom-2 [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] bg-gradient-to-b from-amber-200/20 via-amber-300/5 to-transparent"
+          className="gomdori-spotlight pointer-events-none absolute inset-x-[18%] top-0 bottom-2 [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] bg-linear-to-b from-amber-200/20 via-amber-300/5 to-transparent"
         />
         {candidate ? (
-          <div className="relative w-[7rem] motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700">
+          <div className="relative w-28 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700">
             <PlayerToken
               name={candidate.displayName}
               avatarUrl={candidate.avatarUrl}
@@ -188,6 +191,7 @@ export function VerdictPhase({ match, players, myPlayer, gameJwt, events = [] }:
           matchId={match.id}
           className="opacity-80"
           myEffects={myEffects}
+          showStatusDetails={false}
         />
       </div>
 

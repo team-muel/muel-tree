@@ -76,8 +76,8 @@ function LandingBackdrop() {
         sizes="(max-width: 640px) 100vw, 896px"
       />
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_46%_22%,rgba(255,255,255,0.12),transparent_24%),radial-gradient(circle_at_62%_45%,rgba(16,185,129,0.10),transparent_28%)]" />
-      <div className="absolute inset-0 bg-gradient-to-b from-[#0e0b16]/55 via-[#15131e]/78 to-[#0b0a11]/96" />
-      <div className="absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/45 to-transparent" />
+      <div className="absolute inset-0 bg-linear-to-b from-[#0e0b16]/55 via-[#15131e]/78 to-[#0b0a11]/96" />
+      <div className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-black/45 to-transparent" />
     </div>
   );
 }
@@ -92,16 +92,16 @@ function RosterStage({
   const stagePlayers = toStagePlayers(participants);
   if (stagePlayers.length === 0) {
     return (
-      <div className="rounded-md border border-white/10 bg-black/35 px-4 py-6 text-center text-sm text-white/55 backdrop-blur-sm">
+      <div className="rounded-md border border-white/10 bg-black/35 px-4 py-6 text-center text-sm text-white/55 backdrop-blur-xs">
         아직 무대가 비어 있어요 — 음성 채널에서 Activity를 연 사람이 여기 모립니다.
       </div>
     );
   }
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-black/15 px-3 pt-3 backdrop-blur-[2px]">
+    <div className="rounded-xl border border-white/8 bg-black/15 px-3 pt-3 backdrop-blur-[2px]">
       <div className="flex items-baseline justify-between px-1 text-xs text-white/35">
         <span>이 채널에 모인 사람</span>
-        <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-white/70">
+        <span className="rounded-full bg-white/6 px-2.5 py-0.5 text-white/70">
           {stagePlayers.length}명
         </span>
       </div>
@@ -149,7 +149,7 @@ function MatchListPanel({
               }
             }}
             title="방 목록 새로고침"
-            className="flex items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 text-xs text-white/60 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+            className="flex items-center gap-1 rounded-sm border border-white/10 bg-white/3 px-2 py-0.5 text-xs text-white/60 transition hover:bg-white/8 hover:text-white disabled:opacity-50"
           >
             <span aria-hidden="true" className={`text-[10px] inline-block ${refreshing ? "animate-spin" : ""}`}>🔄</span> 새로고침
           </button>
@@ -157,7 +157,7 @@ function MatchListPanel({
       </div>
 
       {openMatches.length === 0 ? (
-        <div className="rounded-xl border border-white/[0.08] bg-black/30 px-4 py-8 text-center text-sm text-white/55 backdrop-blur-sm">
+        <div className="rounded-xl border border-white/8 bg-black/30 px-4 py-8 text-center text-sm text-white/55 backdrop-blur-xs">
           현재 대기 중인 게임방이 없습니다. 첫 번째 방을 만들어보세요!
         </div>
       ) : (
@@ -167,7 +167,7 @@ function MatchListPanel({
             return (
               <div
                 key={m.id}
-                className="flex items-center justify-between rounded-xl border border-white/[0.12] bg-[#12101a]/75 p-4 shadow-[0_8px_24px_rgba(0,0,0,0.20)] backdrop-blur-md transition hover:border-emerald-300/25 hover:bg-[#171421]/85"
+                className="flex items-center justify-between rounded-xl border border-white/12 bg-[#12101a]/75 p-4 shadow-[0_8px_24px_rgba(0,0,0,0.20)] backdrop-blur-md transition hover:border-emerald-300/25 hover:bg-[#171421]/85"
               >
                 <div className="min-w-0 flex-1 pr-3">
                   <div className="truncate text-sm font-semibold text-white">
@@ -180,7 +180,7 @@ function MatchListPanel({
                 <button
                   type="button"
                   onClick={() => onJoin(m.id)}
-                  className="shrink-0 rounded-lg bg-emerald-300 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="shrink-0 rounded-lg bg-emerald-300 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-200 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   참가
                 </button>
@@ -230,7 +230,7 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onRefresh}
-              className="shrink-0 rounded border border-rose-300/30 px-2 py-0.5 text-xs text-rose-100 transition-colors hover:bg-rose-400/15"
+              className="shrink-0 rounded-sm border border-rose-300/30 px-2 py-0.5 text-xs text-rose-100 transition-colors hover:bg-rose-400/15"
             >
               새로고침
             </button>
@@ -243,7 +243,7 @@ export function LandingScreen({
         <button
           type="button"
           onClick={onCreate}
-          className="h-12 w-full rounded-lg bg-emerald-300 text-sm font-semibold text-slate-950 shadow-[0_10px_28px_rgba(52,211,153,0.16)] transition hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          className="h-12 w-full rounded-lg bg-emerald-300 text-sm font-semibold text-slate-950 shadow-[0_10px_28px_rgba(52,211,153,0.16)] transition hover:bg-emerald-200 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60"
         >
           새 게임방 만들기
         </button>
