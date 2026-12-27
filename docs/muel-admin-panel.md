@@ -28,3 +28,6 @@ The prepared server-only factory enforces exact actor/guild, real effective perm
 - Existing Muel Tree brand/registry-first CTA; no new dependency, paid service or live integration.
 
 No real server data, OAuth call, write, Discord message, live provider call or setting change. Existing Discord command management is the current functional path; actual web authentication and guild data remain blocked.
+
+## Member-left module follow-up (MUE-133)
+The separate [member-left panel contract](./muel-member-left-panel.md) builds a deterministic local preview and opt-in, default-disabled first-party Activity-to-Bot service-only queue. The general overview route remains locked. No authenticated standalone browser session, live Home delivery or third-party settings were assumed.
