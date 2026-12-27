@@ -78,7 +78,8 @@ export default function MemberLeftPanel() {
   const validTemplate = memberLeftTemplate.safeParse(draft.message_template).success;
   const validChannel = channels.some(channel => channel.id === draft.channel_id);
   const conflictsCleared = draft.dyno_disabled_confirmed && draft.alrohang_disabled_confirmed;
-  const canSave = live && changed && !busy && validTemplate && validChannel && (!draft.enabled || conflictsCleared);
+  const canEnable = !live || (panel.scope === "godak" && panel.runtime_enabled);
+  const canSave = live && changed && !busy && validTemplate && validChannel && (!draft.enabled || (canEnable && conflictsCleared));
   const canTest = live && panel.scope === "home" && panel.test_allowed && !changed
     && validChannel && testConfirmed && !busy && !testUnconfirmed;
 
@@ -211,8 +212,9 @@ export default function MemberLeftPanel() {
           <fieldset disabled={busy} className="mt-5 space-y-5 disabled:opacity-60">
             <label className="flex items-center justify-between gap-4 text-sm font-semibold">
               퇴장 로그 활성화
-              <input type="checkbox" checked={draft.enabled} onChange={e => patch("enabled", e.target.checked)} className="h-5 w-5 accent-[#496c12]" />
+              <input type="checkbox" checked={draft.enabled} disabled={!draft.enabled && !canEnable} onChange={e => patch("enabled", e.target.checked)} className="h-5 w-5 accent-[#496c12]" />
             </label>
+            {live && !canEnable && <p className="text-sm text-[#934925]">실제 퇴장 전송은 현재 잠겨 있습니다. Home은 테스트 전용이며 운영 스위치는 별도입니다.</p>}
             <div>
               <label htmlFor="member-left-channel" className="block text-sm font-semibold">전송 채널</label>
               <select id="member-left-channel" value={draft.channel_id} onChange={e => patch("channel_id", e.target.value)}
