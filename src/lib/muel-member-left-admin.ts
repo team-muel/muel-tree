@@ -171,31 +171,54 @@ const queueRow = z.object({
 }).strict();
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+type QueueInsert = MemberLeftQueueRequest & { state: "pending"; expires_at: string };
+type QueueTransport = {
+  insert(request: QueueInsert): Promise<"inserted" | "duplicate" | "unavailable">;
+  read(request: MemberLeftQueueRequest): Promise<{ data: unknown; failed: boolean }>;
+  now(): number;
+  wait(ms: number): Promise<void>;
+};
 /** Service-only queue: one insert, no retry on loss/timeout, no direct settings writes. */
-export async function submitMemberLeftRequest(request: MemberLeftQueueRequest): Promise<QueueResult> {
-  const db = getServerSupabase();
-  const deadline = Date.now() + 20_000;
-  const inserted = await db.from("muel_member_left_admin_requests").insert({
-    ...request, state: "pending", expires_at: new Date(deadline).toISOString(),
-  }).abortSignal(AbortSignal.timeout(3000));
-  if (inserted.error?.code === "23505") return { state: "duplicate" };
-  if (inserted.error) return { state: "unavailable" };
-  while (Date.now() < deadline) {
-    const read = await db.from("muel_member_left_admin_requests")
+export function createMemberLeftQueueSubmit(deps: QueueTransport) {
+  return async (request: MemberLeftQueueRequest): Promise<QueueResult> => {
+    const deadline = deps.now() + 20_000;
+    const inserted = await deps.insert({
+      ...request, state: "pending", expires_at: new Date(deadline).toISOString(),
+    });
+    if (inserted !== "inserted") return { state: inserted };
+    while (deps.now() < deadline) {
+      const read = await deps.read(request);
+      if (read.failed) return { state: "timeout" };
+      const parsed = queueRow.safeParse(read.data);
+      if (!parsed.success) return { state: "unavailable" };
+      const row = parsed.data;
+      if (row.id !== request.id || row.actor_id !== request.actor_id || row.guild_id !== request.guild_id
+        || row.operation !== request.operation || Date.parse(row.expires_at) !== deadline) return { state: "unavailable" };
+      if (deps.now() >= deadline) return { state: "timeout" };
+      if (row.state === "done") return { state: "done", result: row.result };
+      if (row.state === "denied" || row.state === "failed") return { state: row.state };
+      await deps.wait(500);
+    }
+    return { state: "timeout" };
+  };
+}
+
+export const submitMemberLeftRequest = createMemberLeftQueueSubmit({
+  now: Date.now, wait: pause,
+  async insert(request) {
+    const db = getServerSupabase();
+    const result = await db.from("muel_member_left_admin_requests")
+      .insert(request).abortSignal(AbortSignal.timeout(3000));
+    if (result.error?.code === "23505") return "duplicate";
+    return result.error ? "unavailable" : "inserted";
+  },
+  async read(request) {
+    const db = getServerSupabase();
+    const result = await db.from("muel_member_left_admin_requests")
       .select("id,actor_id,guild_id,operation,state,result,expires_at")
       .eq("id", request.id).eq("actor_id", request.actor_id)
       .eq("guild_id", request.guild_id).eq("operation", request.operation)
       .maybeSingle().abortSignal(AbortSignal.timeout(3000));
-    if (read.error) return { state: "timeout" };
-    const parsed = queueRow.safeParse(read.data);
-    if (!parsed.success) return { state: "unavailable" };
-    const row = parsed.data;
-    if (row.id !== request.id || row.actor_id !== request.actor_id || row.guild_id !== request.guild_id
-      || row.operation !== request.operation || Date.parse(row.expires_at) !== deadline) return { state: "unavailable" };
-    if (Date.now() >= deadline) return { state: "timeout" };
-    if (row.state === "done") return { state: "done", result: row.result };
-    if (row.state === "denied" || row.state === "failed") return { state: row.state };
-    await pause(500);
-  }
-  return { state: "timeout" };
-}
+    return { data: result.data, failed: Boolean(result.error) };
+  },
+});
