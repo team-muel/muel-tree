@@ -12,7 +12,7 @@ export function StatusEffectDetails({ effects, mood = "dark" }: { effects: strin
   if (known.length === 0) return null;
   const light = mood === "light";
   return (
-    <div className="relative z-50 mx-auto w-full max-w-sm px-2 pb-2" onClick={e => e.stopPropagation()}>
+    <div className="relative z-30 mx-auto w-full max-w-sm px-2 pb-2" onClick={e => e.stopPropagation()}>
       <details className={`rounded-lg border text-xs ${light ? "border-[#2b2118]/20 bg-[#fffdf7] text-[#2b2118]" : "border-white/15 bg-[#15131e] text-white"}`}>
         <summary className={`min-h-11 scroll-mt-24 scroll-mb-32 cursor-pointer rounded-md px-3 py-3 font-semibold focus-visible:outline-hidden focus-visible:ring-2 ${light ? "focus-visible:ring-[#2b2118]" : "focus-visible:ring-white/70"}`}>
           내 상태 상세 ({known.length})
