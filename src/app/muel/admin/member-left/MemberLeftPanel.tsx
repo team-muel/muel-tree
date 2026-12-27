@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { appFetch } from "@/lib/app-fetch";
 import { initDiscord, isInsideDiscord } from "@/lib/discord";
 import {
-  defaultMemberLeftSettings, MEMBER_LEFT_TONE, memberLeftRead, memberLeftSave, memberLeftTemplate,
+  defaultMemberLeftSettings, MEMBER_LEFT_TONE, memberLeftAck, memberLeftRead, memberLeftSave, memberLeftTemplate,
   renderMemberLeftTemplate, type MemberLeftRead, type MemberLeftSettings,
 } from "@/lib/muel-member-left-contract";
 
@@ -172,13 +172,21 @@ export default function MemberLeftPanel() {
         credentials: "omit", cache: "no-store",
         body: JSON.stringify({ operation, guild_id: connection.guild, request_id: crypto.randomUUID(), payload }),
       });
-      if (access.current !== connection) { if (operation === "test") setTestUnconfirmed(true); return; }
+      const acknowledged = result.ok && memberLeftAck.safeParse(await result.json()).success;
+      if (access.current !== connection) {
+        if (operation === "test") setTestUnconfirmed(true);
+        setNotice(acknowledged
+          ? (operation === "test" ? "Home 테스트 전송은 확인됐습니다. 보호 표시가 만료되어 최근 기록은 다시 연결하여 확인하세요. 재전송하지 마세요." : "설정 저장은 확인됐습니다. 보호 표시가 만료되어 다시 연결해야 합니다.")
+          : "보호 표시가 만료됐으며 처리 결과도 확인되지 않았습니다. 자동 재시도하지 않습니다.");
+        return;
+      }
       if (result.status === 403 || result.status === 401) {
         if (operation === "test") setTestUnconfirmed(true);
         disconnect("관리 권한을 다시 확인하지 못했습니다. 연결을 닫았습니다.");
         return;
       }
-      if (!result.ok || (await result.json() as { ok?: unknown })?.ok !== true) {
+      if (!acknowledged) {
+        if (result.status === 429) { setNotice("요청 한도에 도달했습니다. 조금 뒤 현재 상태를 확인하고 직접 재시도하세요."); return; }
         if (operation === "test") setTestUnconfirmed(true);
         // Re-read actual status rather than sending a second command; preserve the uncertainty.
         if (await readPanel()) setNotice(operation === "test"
@@ -186,11 +194,15 @@ export default function MemberLeftPanel() {
           : "저장 결과가 확인되지 않았거나 다른 관리자가 먼저 수정했습니다. 현재 서버 설정을 다시 읽었습니다.");
         return;
       }
-      if (await readPanel()) setNotice(operation === "save" ? "서버 설정 저장 및 재조회 완료."
-        : "Home 가상 퇴장 메시지 한 건의 전송을 확인했습니다.");
+      const refreshed = await readPanel();
+      if (!refreshed && operation === "test") setTestUnconfirmed(true);
+      setNotice(operation === "save"
+        ? (refreshed ? "서버 설정 저장 및 재조회 완료." : "설정 저장은 확인됐지만 최근 상태 재조회는 실패했습니다. 다시 연결하세요.")
+        : (refreshed ? "Home 가상 퇴장 메시지 한 건의 전송을 확인했습니다." : "Home 테스트 전송은 확인됐습니다. 최근 기록 재조회만 실패했으므로 재전송하지 마세요."));
     } catch {
       if (operation === "test") setTestUnconfirmed(true);
-      if (await readPanel()) setNotice("처리 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다.");
+      await readPanel();
+      setNotice("처리 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다.");
     } finally { setBusy(false); }
   }
 
