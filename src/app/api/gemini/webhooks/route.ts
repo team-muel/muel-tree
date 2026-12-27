@@ -1,112 +1,74 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getGeminiApiKey, requireGeminiCaller } from "@/lib/gemini-ops";
+import { NextRequest } from "next/server";
+import { getGeminiApiKey, requireGeminiInternalCaller } from "@/lib/gemini-ops";
+import { boundedJson, privateJson } from "@/lib/gemini-batch-admission";
 import { getServerSupabase } from "@/lib/server-supabase";
+import { z } from "zod";
 
 export const runtime = "nodejs";
-
-const defaultEvents = [
-  "batch.succeeded",
-  "batch.expired",
-  "batch.failed",
-  "interaction.requires_action",
-  "interaction.completed",
-  "interaction.failed",
-  "video.generated",
-];
+const events = ["interaction.requires_action", "interaction.completed", "interaction.failed", "video.generated"] as const;
+const schema = z.object({
+  name: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
+  uri: z.string().max(512).optional(),
+  subscribedEvents: z.array(z.enum(events)).min(1).max(events.length).optional(),
+}).strict();
 
 export async function GET(req: NextRequest) {
-  const caller = await requireGeminiCaller(req);
+  const caller = requireGeminiInternalCaller(req);
   if (!caller.ok) return caller.response;
-
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/webhooks", {
-    headers: { "x-goog-api-key": getGeminiApiKey() },
-    cache: "no-store",
-  });
-  const gemini = (await response.json()) as Record<string, unknown>;
-  if (!response.ok) {
-    return NextResponse.json({ error: gemini }, { status: response.status });
-  }
-
-  const { data } = await getServerSupabase()
-    .from("gemini_webhook_configs")
-    .select("webhook_name, webhook_id, uri, subscribed_events, active, created_at, updated_at")
-    .order("created_at", { ascending: false });
-
-  return NextResponse.json({ ok: true, gemini, stored: data ?? [] });
+  try {
+    const { data, error } = await getServerSupabase().from("gemini_webhook_configs")
+      .select("webhook_name,webhook_id,uri,subscribed_events,active,created_at,updated_at")
+      .order("created_at", { ascending: false });
+    return error ? privateJson({ error: "webhooks unavailable" }, 503)
+      : privateJson({ ok: true, stored: data ?? [] });
+  } catch { return privateJson({ error: "webhooks unavailable" }, 503); }
 }
 
 export async function POST(req: NextRequest) {
-  const caller = await requireGeminiCaller(req);
+  const caller = requireGeminiInternalCaller(req);
   if (!caller.ok) return caller.response;
-
-  let body: {
-    name?: string;
-    uri?: string;
-    subscribedEvents?: string[];
-  };
+  let body: unknown;
+  try { body = await boundedJson(req, 2048); } catch { return privateJson({ error: "invalid body" }, 400); }
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return privateJson({ error: "invalid webhook configuration" }, 400);
+  const { name = "MuelGeminiWebhook", subscribedEvents = [...events] } = parsed.data;
+  let uri: string;
   try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "invalid JSON body" }, { status: 400 });
-  }
-
-  const name = body.name?.trim() || "MuelGeminiWebhook";
-  const uri = body.uri?.trim() || `${process.env.NEXT_PUBLIC_SITE_URL || "https://muel-tree.vercel.app"}/api/gemini/webhook`;
-  const subscribedEvents = body.subscribedEvents?.length ? body.subscribedEvents : defaultEvents;
-
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/webhooks", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-goog-api-key": getGeminiApiKey(),
-    },
-    body: JSON.stringify({
-      name,
-      uri,
-      subscribed_events: subscribedEvents,
-    }),
-  });
-  const gemini = (await response.json()) as Record<string, unknown>;
-  if (!response.ok) {
-    return NextResponse.json({ error: gemini }, { status: response.status });
-  }
-
-  const signingSecret = typeof gemini.new_signing_secret === "string"
-    ? gemini.new_signing_secret
-    : typeof gemini.signingSecret === "string"
-      ? gemini.signingSecret
-      : null;
-  const webhookId = typeof gemini.id === "string"
-    ? gemini.id
-    : typeof gemini.name === "string"
-      ? gemini.name
-      : null;
-
-  const { error } = await getServerSupabase().from("gemini_webhook_configs").upsert(
-    {
-      webhook_name: name,
-      webhook_id: webhookId,
-      uri,
-      subscribed_events: subscribedEvents,
-      signing_secret: signingSecret,
-      response: gemini,
-      active: true,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "webhook_name" },
-  );
-  if (error) {
-    return NextResponse.json({ error }, { status: 500 });
-  }
-
-  return NextResponse.json({
-    ok: true,
-    webhook: {
-      id: webhookId,
-      name,
-      uri,
-      subscribedEvents,
-      signingSecretStored: Boolean(signingSecret),
-    },
-  });
+    const site = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://muel-tree.vercel.app");
+    if (site.protocol !== "https:" || site.username || site.password || site.pathname !== "/" || site.search || site.hash) throw new Error();
+    uri = new URL("/api/gemini/webhook", site.origin).href;
+  } catch { return privateJson({ error: "webhook receiver not configured" }, 503); }
+  if (parsed.data.uri !== undefined && parsed.data.uri !== uri) return privateJson({ error: "webhook URI not approved" }, 403);
+  // No new webhook registration until an operator explicitly enables the path.
+  if (process.env.GEMINI_WEBHOOK_REGISTRATION_ENABLED !== "true") return privateJson({ error: "webhook registration disabled" }, 503);
+  try {
+    const db = getServerSupabase();
+    // Do not blindly recreate an existing name (provider create is not idempotent).
+    const prior = await db.from("gemini_webhook_configs").select("webhook_name").eq("webhook_name", name).maybeSingle();
+    if (prior.error) return privateJson({ error: "webhook registry unavailable" }, 503);
+    if (prior.data) return privateJson({ error: "webhook already exists; reconcile manually" }, 409);
+    // Reserve the name before the non-idempotent provider POST. On ambiguous failure,
+    // retain the inactive reservation; operator must reconcile before retrying.
+    const reservation = await db.from("gemini_webhook_configs").insert({
+      webhook_name: name, uri, subscribed_events: [...new Set(subscribedEvents)], active: false,
+    });
+    if (reservation.error) return privateJson({ error: "registration not reserved; reconcile manually" }, 409);
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/webhooks", {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": getGeminiApiKey() },
+      body: JSON.stringify({ name, uri, subscribed_events: [...new Set(subscribedEvents)] }),
+      redirect: "error", signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return privateJson({ error: "webhook registration failed; reconcile manually" }, 502);
+    const gemini = (await response.json()) as Record<string, unknown>;
+    const secret = typeof gemini.new_signing_secret === "string" ? gemini.new_signing_secret
+      : typeof gemini.signingSecret === "string" ? gemini.signingSecret : null;
+    const id = typeof gemini.id === "string" ? gemini.id : typeof gemini.name === "string" ? gemini.name : null;
+    if (!secret || !id) return privateJson({ error: "registration unverified; reconcile manually" }, 502);
+    // Store required signing secret only, never the duplicate raw provider response.
+    const { data: saved, error } = await db.from("gemini_webhook_configs").update({
+      webhook_id: id, signing_secret: secret, active: true,
+    }).eq("webhook_name", name).eq("active", false).is("webhook_id", null).select("webhook_name").maybeSingle();
+    if (error || !saved) return privateJson({ error: "registration unverified; reconcile manually" }, 502);
+    return privateJson({ ok: true, webhook: { id, name, uri, subscribedEvents, signingSecretStored: true } });
+  } catch { return privateJson({ error: "registration unverified; reconcile manually" }, 503); }
 }

@@ -19,25 +19,27 @@ export type GeminiOperationInput = {
   } | null;
 };
 
-export async function requireGeminiCaller(req: NextRequest) {
-  if (!isAllowedOrigin(req)) {
-    return { ok: false as const, response: forbiddenOrigin() };
-  }
+function hasInternalToken(req: NextRequest, variable: "GEMINI_INTERNAL_API_TOKEN" | "GEMINI_BATCH_INTERNAL_API_TOKEN"): boolean {
+  const configured = process.env[variable]?.trim();
+  const supplied = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  const a = Buffer.from(configured ?? ""), b = Buffer.from(supplied ?? "");
+  return Boolean(configured && supplied && a.length === b.length && crypto.timingSafeEqual(a, b));
+}
 
-  const configuredToken = process.env.GEMINI_INTERNAL_API_TOKEN?.trim();
-  const auth = req.headers.get("authorization");
-  const token = auth?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  const tokenBuffer = Buffer.from(token ?? "");
-  const configuredBuffer = Buffer.from(configuredToken ?? "");
-  if (
-    configuredToken &&
-    token &&
-    tokenBuffer.length === configuredBuffer.length &&
-    crypto.timingSafeEqual(tokenBuffer, configuredBuffer)
-  ) {
+export function requireGeminiInternalCaller(req: NextRequest, variable: "GEMINI_INTERNAL_API_TOKEN" | "GEMINI_BATCH_INTERNAL_API_TOKEN" = "GEMINI_INTERNAL_API_TOKEN") {
+  // A server token is not a browser session; no Discord-auth fallback.
+  if (req.headers.has("origin") || req.headers.has("sec-fetch-site") || !hasInternalToken(req, variable)) {
+    return { ok: false as const, response: NextResponse.json({ error: "internal caller required" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } }) };
+  }
+  return { ok: true as const };
+}
+
+export async function requireGeminiCaller(req: NextRequest) {
+  if (!isAllowedOrigin(req)) return { ok: false as const, response: forbiddenOrigin() };
+  if (hasInternalToken(req, "GEMINI_INTERNAL_API_TOKEN") && !req.headers.has("origin") && !req.headers.has("sec-fetch-site")) {
     return { ok: true as const, discordUser: null };
   }
-
   const discordAuth = await requireDiscordUser(req);
   if (discordAuth.ok) {
     return { ok: true as const, discordUser: discordAuth.user };
@@ -75,31 +77,6 @@ export async function insertGeminiOperation(input: GeminiOperationInput) {
   }
 
   return data;
-}
-
-export async function updateGeminiOperationFromWebhook(input: {
-  operationName: string | null;
-  eventType: string;
-  payload: Record<string, unknown>;
-}) {
-  if (!input.operationName) return;
-
-  const status = input.eventType.includes("failed")
-    ? "failed"
-    : input.eventType.includes("succeeded") || input.eventType.includes("generated") || input.eventType.includes("completed")
-      ? "completed"
-      : "notified";
-
-  const supabase = getServerSupabase();
-  await supabase
-    .from("gemini_operations")
-    .update({
-      status,
-      response: input.payload,
-      completed_at: status === "completed" || status === "failed" ? new Date().toISOString() : null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("operation_name", input.operationName);
 }
 
 export function getGeminiApiKey() {
