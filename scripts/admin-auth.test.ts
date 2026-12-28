@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { NextRequest } from "next/server";
 
 // Env must exist before route modules read it (config is read lazily per
@@ -9,26 +9,85 @@ process.env.NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID = "123456789012345678";
 process.env.MUEL_ADMIN_SESSION_SECRET = "test-only-session-secret-0123456789abcdef";
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://db.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only";
-delete process.env.MUEL_DISCORD_BOT_TOKEN;
+process.env.MUEL_DISCORD_BOT_TOKEN = "test-bot-token";
 delete process.env.MUEL_ADMIN_ORIGIN;
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 const ADMIN_GUILD = "111111111111111111";
 const MEMBER_GUILD = "222222222222222222";
 const USER_ID = "333333333333333333";
+const ADMIN_ROLE = "666666666666666666";
 const CHANNEL_ID = "444444444444444444";
 
-async function sessionCookie() {
+async function sessionCookie(overrides: Record<string, unknown> = {}) {
   const { sealValue, SESSION_COOKIE } = await import("../src/lib/admin/session");
   const sealed = sealValue(process.env.MUEL_ADMIN_SESSION_SECRET!, {
-    v: 1,
-    accessToken: "test-access-token",
-    refreshToken: "test-refresh-token",
-    expiresAt: Date.now() + 60 * 60 * 1000,
-    scope: "identify guilds",
+    v: 2,
+    expiresAt: Date.now() + 10 * 60 * 1000,
     user: { id: USER_ID, username: "admin", globalName: null, avatar: null },
+    guildIds: [ADMIN_GUILD, MEMBER_GUILD],
+    ...overrides,
   });
   return `${SESSION_COOKIE}=${sealed}`;
+}
+
+/** Synthetic Discord bot API + settings store. Mutate `state` between calls. */
+function mockServices(t: TestContext) {
+  const state = {
+    writes: [] as Record<string, unknown>[],
+    deletes: 0,
+    memberRoles: [ADMIN_ROLE] as string[],
+    member: 200, guild: 200, channels: 200,
+    ownerId: "999999999999999999",
+    adminRolePermissions: "32",
+  };
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "db.invalid") {
+      if (req.method === "DELETE") { state.deletes++; return new Response(null, { status: 204 }); }
+      if (req.method === "GET") return Response.json([]);
+      const body = (await req.json()) as Record<string, unknown>;
+      state.writes.push(body);
+      return Response.json(body);
+    }
+    assert.equal(url.hostname, "discord.com");
+    assert.equal(req.headers.get("authorization"), "Bot test-bot-token");
+    const [, guildId, rest] = url.pathname.match(/\/guilds\/(\d+)(.*)$/)!;
+    if (rest === "/channels") {
+      return state.channels === 200
+        ? Response.json([{ id: CHANNEL_ID, name: "logs", type: 0, position: 0 }])
+        : new Response(null, { status: state.channels });
+    }
+    if (rest === `/members/${USER_ID}`) {
+      return state.member === 200
+        ? Response.json({ roles: guildId === ADMIN_GUILD ? state.memberRoles : [] })
+        : new Response(null, { status: state.member });
+    }
+    assert.equal(rest, "");
+    if (state.guild !== 200) return new Response(null, { status: state.guild });
+    return Response.json({
+      id: guildId, name: `Guild ${guildId[0]}`, icon: null, owner_id: state.ownerId,
+      roles: [
+        { id: guildId, permissions: "0" },
+        { id: ADMIN_ROLE, permissions: state.adminRolePermissions },
+        { id: "777777777777777777", permissions: "8" }, // admin role the user does not hold
+      ],
+    });
+  });
+  return state;
+}
+
+async function putSetting(cookie: string, guildId: string, data: unknown, origin = "https://app.invalid") {
+  const { PUT } = await import("../src/app/api/admin/guilds/[guildId]/settings/route");
+  return PUT(
+    new NextRequest(`https://app.invalid/api/admin/guilds/${guildId}/settings`, {
+      method: "PUT",
+      headers: { cookie, origin, "content-type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+    { params: Promise.resolve({ guildId }) },
+  );
 }
 
 function discordGuilds() {
@@ -54,16 +113,13 @@ test("PKCE pair is S256 and sealed cookies reject tampering", async () => {
 });
 
 test("admin gate: owner, administrator, manage_guild; big bitfields stay exact", async () => {
-  const { isGuildAdmin, adminVia } = await import("../src/lib/admin/session");
+  const { isGuildAdmin } = await import("../src/lib/admin/session");
   const guild = (permissions: string, owner = false) => ({
     id: ADMIN_GUILD, name: "g", icon: null, owner, permissions,
   });
   assert.equal(isGuildAdmin(guild("0", true)), true);
-  assert.equal(adminVia(guild("0", true)), "owner");
   assert.equal(isGuildAdmin(guild("8")), true);
-  assert.equal(adminVia(guild("8")), "administrator");
   assert.equal(isGuildAdmin(guild("32")), true);
-  assert.equal(adminVia(guild("32")), "manage_guild");
   assert.equal(isGuildAdmin(guild("0")), false);
   assert.equal(isGuildAdmin(guild("not-a-number")), false);
   // Bits far above 2^53 must not alias into the admin bits via Number.
@@ -152,6 +208,7 @@ test("callback exchanges with code_verifier only and seals the session", async t
   const pendingCookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
 
   const tokenBodies: URLSearchParams[] = [];
+  let guildsStatus = 200;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(new Request(input, init).url);
     if (url.pathname.endsWith("/oauth2/token")) {
@@ -163,6 +220,9 @@ test("callback exchanges with code_verifier only and seals the session", async t
     }
     if (url.pathname.endsWith("/users/@me")) {
       return Response.json({ id: USER_ID, username: "admin", global_name: null, avatar: null });
+    }
+    if (url.pathname.endsWith("/users/@me/guilds")) {
+      return guildsStatus === 200 ? Response.json(discordGuilds()) : new Response(null, { status: guildsStatus });
     }
     throw new Error(`unexpected fetch ${url.pathname}`);
   });
@@ -181,79 +241,114 @@ test("callback exchanges with code_verifier only and seals the session", async t
   assert.match(setCookie, /muel_admin_session=/);
   assert.match(setCookie, /HttpOnly/i);
   assert.doesNotMatch(setCookie, /issued-access|issued-refresh/);
+
+  // No Discord token survives login, even inside the sealed cookie, and the
+  // week-long token lifetime does not stretch the 30-minute session.
+  const { SESSION_COOKIE, unsealValue } = await import("../src/lib/admin/session");
+  const sealed = setCookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))![1];
+  const session = unsealValue<Record<string, unknown>>(process.env.MUEL_ADMIN_SESSION_SECRET!, sealed)!;
+  assert.deepEqual(Object.keys(session).sort(), ["expiresAt", "guildIds", "user", "v"]);
+  assert.doesNotMatch(JSON.stringify(session), /issued-access|issued-refresh/);
+  assert.deepEqual(session.guildIds, [ADMIN_GUILD]);
+  assert.ok((session.expiresAt as number) <= Date.now() + 30 * 60 * 1000);
+
+  // An unreadable guild list is a failed login, not "no servers".
+  guildsStatus = 503;
+  const failed = await callback(new NextRequest(
+    `https://app.invalid/api/admin/auth/callback?code=auth-code&state=${state}`,
+    { headers: { cookie: pendingCookie } },
+  ));
+  assert.match(failed.headers.get("location")!, /error=exchange_failed/);
+  assert.doesNotMatch(failed.headers.get("set-cookie") ?? "", /muel_admin_session=/);
 });
 
-test("guild list returns only administered guilds; settings writes are gated and scoped", async t => {
-  const { GET: listGuilds } = await import("../src/app/api/admin/guilds/route");
-  const { PUT: saveSetting } = await import("../src/app/api/admin/guilds/[guildId]/settings/route");
+test("guild list keeps only guilds where live roles say admin and reports unchecked ones", async t => {
+  const { GET } = await import("../src/app/api/admin/guilds/route");
+  const state = mockServices(t);
   const cookie = await sessionCookie();
-  const supabaseWrites: Record<string, unknown>[] = [];
+  const list = async () =>
+    (await GET(new NextRequest("https://app.invalid/api/admin/guilds", { headers: { cookie } }))).json();
 
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
-    const url = new URL(req.url);
-    if (url.hostname === "discord.com" && url.pathname.endsWith("/users/@me/guilds")) {
-      return Response.json(discordGuilds());
-    }
-    if (url.hostname === "db.invalid") {
-      const body = (await req.json()) as Record<string, unknown>;
-      supabaseWrites.push(body);
-      return Response.json({
-        scope_type: body.scope_type, scope_id: body.scope_id,
-        module_key: body.module_key, setting_key: body.setting_key,
-        value: body.value, updated_by: body.updated_by, updated_at: body.updated_at,
-      });
-    }
-    throw new Error(`unexpected fetch ${url.hostname}${url.pathname}`);
-  });
+  // MEMBER_GUILD was in the session but live roles there carry nothing.
+  const first = await list();
+  assert.deepEqual(first.guilds.map((g: { id: string; via: string }) => [g.id, g.via]), [[ADMIN_GUILD, "manage_guild"]]);
+  assert.equal(first.unchecked, 0);
 
-  const list = await listGuilds(new NextRequest("https://app.invalid/api/admin/guilds", { headers: { cookie } }));
-  assert.equal(list.status, 200);
-  const listBody = await list.json();
-  assert.deepEqual(listBody.guilds.map((g: { id: string }) => g.id), [ADMIN_GUILD]);
-  assert.equal(listBody.guilds[0].via, "manage_guild");
-  assert.equal(listBody.guilds[0].botPresent, null);
+  state.guild = 503;
+  assert.deepEqual(await list(), { guilds: [], unchecked: 2 });
+  state.guild = 404; // bot is not installed
+  assert.deepEqual(await list(), { guilds: [], unchecked: 0 });
+});
 
-  const put = (guildId: string, data: unknown, headers: Record<string, string> = {}) =>
-    saveSetting(
-      new NextRequest(`https://app.invalid/api/admin/guilds/${guildId}/settings`, {
-        method: "PUT",
-        headers: { cookie, origin: "https://app.invalid", "content-type": "application/json", ...headers },
-        body: JSON.stringify(data),
-      }),
-      { params: Promise.resolve({ guildId }) },
-    );
+test("settings writes are gated by origin, session, live roles, and the registry", async t => {
+  const state = mockServices(t);
+  const cookie = await sessionCookie();
+  const ok = { scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: false };
 
-  // Cross-origin and non-admin guild are rejected before any write.
-  assert.equal((await put(ADMIN_GUILD, { scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: false }, { origin: "https://other.invalid" })).status, 403);
-  assert.equal((await put(MEMBER_GUILD, { scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: false })).status, 403);
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, ok, "https://other.invalid")).status, 403);
+  assert.equal((await putSetting("", ADMIN_GUILD, ok)).status, 401);
+  assert.equal((await putSetting(await sessionCookie({ expiresAt: Date.now() - 1 }), ADMIN_GUILD, ok)).status, 401);
+  assert.equal((await putSetting(await sessionCookie({ v: 1, accessToken: "old" }), ADMIN_GUILD, ok)).status, 401);
+  assert.equal((await putSetting(await sessionCookie({ guildIds: [] }), ADMIN_GUILD, ok)).status, 403);
+  assert.equal((await putSetting(cookie, MEMBER_GUILD, ok)).status, 403);
   // Registry validation: unknown module, wrong scope, wrong value shape,
   // and writing another user's personal layer.
-  assert.equal((await put(ADMIN_GUILD, { scopeType: "guild", moduleKey: "nope", settingKey: "enabled", value: true })).status, 400);
-  assert.equal((await put(ADMIN_GUILD, { scopeType: "user", moduleKey: "commands", settingKey: "enabled", value: true })).status, 400);
-  assert.equal((await put(ADMIN_GUILD, { scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: "yes" })).status, 400);
-  assert.equal((await put(ADMIN_GUILD, { scopeType: "user", scopeId: "999999999999999999", moduleKey: "notifications", settingKey: "delivery", value: "dm" })).status, 400);
-  assert.equal(supabaseWrites.length, 0);
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, { ...ok, moduleKey: "nope" })).status, 400);
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, { ...ok, scopeType: "user" })).status, 400);
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, { ...ok, value: "yes" })).status, 400);
+  const personal = { scopeType: "user", moduleKey: "notifications", settingKey: "delivery", value: "dm" };
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, { ...personal, scopeId: "999999999999999999" })).status, 400);
+  assert.equal(state.writes.length, 0);
 
-  // Channel-type designation without a bot token saves with a warning.
-  const saved = await put(ADMIN_GUILD, {
-    scopeType: "channel", scopeId: CHANNEL_ID,
-    moduleKey: "channels", settingKey: "type", value: "logs",
-  });
-  assert.equal(saved.status, 200);
-  const savedBody = await saved.json();
-  assert.ok(savedBody.warnings.includes("channel_unverified"));
-  assert.equal(supabaseWrites.length, 1);
-  assert.equal(supabaseWrites[0].guild_id, ADMIN_GUILD);
-  assert.equal(supabaseWrites[0].scope_id, CHANNEL_ID);
-  assert.equal(supabaseWrites[0].updated_by, USER_ID);
-
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, ok)).status, 200);
+  assert.equal(state.writes[0].guild_id, ADMIN_GUILD);
+  assert.equal(state.writes[0].updated_by, USER_ID);
   // Personal layer scope id is derived from the session.
-  const personal = await put(ADMIN_GUILD, {
-    scopeType: "user", moduleKey: "notifications", settingKey: "delivery", value: "dm",
-  });
-  assert.equal(personal.status, 200);
-  assert.equal(supabaseWrites[1].scope_id, USER_ID);
+  assert.equal((await putSetting(cookie, ADMIN_GUILD, personal)).status, 200);
+  assert.equal(state.writes[1].scope_id, USER_ID);
+});
+
+test("losing the role, leaving, bot removal, or a Discord outage refuses the next request", async t => {
+  const state = mockServices(t);
+  const cookie = await sessionCookie();
+  const save = async () => {
+    const res = await putSetting(cookie, ADMIN_GUILD, { scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: false });
+    return [res.status, (await res.json()).error];
+  };
+  assert.deepEqual(await save(), [200, undefined]);
+  state.memberRoles = [];
+  assert.deepEqual(await save(), [403, "not_guild_admin"]);
+  state.ownerId = USER_ID;
+  assert.deepEqual(await save(), [200, undefined]);
+  state.ownerId = "999999999999999999";
+  state.memberRoles = [ADMIN_ROLE];
+  state.adminRolePermissions = "16"; // role kept, permission removed
+  assert.deepEqual(await save(), [403, "not_guild_admin"]);
+  state.adminRolePermissions = "8";
+  assert.deepEqual(await save(), [200, undefined]);
+  state.member = 404;
+  assert.deepEqual(await save(), [403, "not_guild_admin"]);
+  state.member = 503;
+  assert.deepEqual(await save(), [502, "discord_unavailable"]);
+  state.member = 200;
+  state.guild = 404;
+  assert.deepEqual(await save(), [403, "bot_absent"]);
+  assert.equal(state.writes.length, 3);
+});
+
+test("channel rows need a channel that is really in the guild", async t => {
+  const state = mockServices(t);
+  const cookie = await sessionCookie();
+  const save = async (scopeId: string, value: string | null) =>
+    (await putSetting(cookie, ADMIN_GUILD, { scopeType: "channel", scopeId, moduleKey: "channels", settingKey: "type", value })).status;
+  assert.equal(await save(CHANNEL_ID, "logs"), 200);
+  assert.equal(await save("555555555555555555", "logs"), 400);
+  state.channels = 503;
+  assert.equal(await save(CHANNEL_ID, "logs"), 502);
+  assert.equal(state.writes.length, 1);
+  // A deleted channel's leftover row can still be cleared.
+  assert.equal(await save("555555555555555555", null), 200);
+  assert.equal(state.deletes, 1);
 });
 
 test("config treats blank env as unset and validates client id / pinned origin", async () => {
@@ -281,6 +376,12 @@ test("config treats blank env as unset and validates client id / pinned origin",
     process.env.NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID = "not-a-snowflake";
     assert.equal(getAdminConfig(), null);
     assert.ok(missingAdminEnv().includes("NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID"));
+
+    // No bot token means no live authority: setup state, never OAuth-only.
+    process.env.NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID = "123456789012345678";
+    process.env.MUEL_DISCORD_BOT_TOKEN = " ";
+    assert.equal(getAdminConfig(), null);
+    assert.deepEqual(missingAdminEnv(), ["MUEL_DISCORD_BOT_TOKEN"]);
   } finally {
     process.env = saved;
   }
@@ -315,137 +416,10 @@ test("guild pagination follows the raw page, not the parsed batch", async t => {
   const guilds = await fetchUserGuilds("test-access-token");
   assert.equal(guilds?.length, 200); // 199 parsed from page one + 1 from page two
   assert.equal(afters[1], (base + BigInt(199)).toString());
-});
 
-test("bot presence is per-guild and unknown stays unknown", async t => {
-  const { fetchBotPresence } = await import("../src/lib/admin/session");
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    const url = new URL(new Request(input).url);
-    if (url.pathname.endsWith(`/${ADMIN_GUILD}`)) return Response.json({ id: ADMIN_GUILD });
-    if (url.pathname.endsWith(`/${MEMBER_GUILD}`)) return new Response(null, { status: 404 });
-    return new Response(null, { status: 503 });
-  });
-  const presence = await fetchBotPresence("test-bot-token", [ADMIN_GUILD, MEMBER_GUILD, CHANNEL_ID]);
-  assert.equal(presence.get(ADMIN_GUILD), true);
-  assert.equal(presence.get(MEMBER_GUILD), false);
-  assert.equal(presence.get(CHANNEL_ID), null);
-});
-
-test("bot check: unknown channel list warns instead of rejecting; non-member fails closed", async t => {
-  const { PUT: saveSetting } = await import("../src/app/api/admin/guilds/[guildId]/settings/route");
-  const cookie = await sessionCookie();
-  const supabaseWrites: Record<string, unknown>[] = [];
-  let memberMissing = false;
-  process.env.MUEL_DISCORD_BOT_TOKEN = "test-bot-token";
-  t.after(() => {
-    delete process.env.MUEL_DISCORD_BOT_TOKEN;
-  });
-
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
-    const url = new URL(req.url);
-    if (url.hostname === "db.invalid") {
-      const body = (await req.json()) as Record<string, unknown>;
-      supabaseWrites.push(body);
-      return Response.json({
-        scope_type: body.scope_type, scope_id: body.scope_id,
-        module_key: body.module_key, setting_key: body.setting_key,
-        value: body.value, updated_by: body.updated_by, updated_at: body.updated_at,
-      });
-    }
-    if (url.pathname.endsWith("/users/@me/guilds")) return Response.json(discordGuilds());
-    if (url.pathname.endsWith(`/guilds/${ADMIN_GUILD}`)) {
-      return Response.json({ id: ADMIN_GUILD, owner_id: "999999999999999999" });
-    }
-    if (url.pathname.endsWith(`/members/${USER_ID}`)) {
-      return memberMissing
-        ? new Response(null, { status: 404 })
-        : Response.json({ roles: [] });
-    }
-    if (url.pathname.endsWith("/roles")) {
-      // @everyone (id = guild id) carries MANAGE_GUILD.
-      return Response.json([{ id: ADMIN_GUILD, permissions: "32" }]);
-    }
-    if (url.pathname.endsWith("/channels")) return new Response(null, { status: 503 });
-    throw new Error(`unexpected fetch ${url.hostname}${url.pathname}`);
-  });
-
-  const put = (data: unknown) =>
-    saveSetting(
-      new NextRequest(`https://app.invalid/api/admin/guilds/${ADMIN_GUILD}/settings`, {
-        method: "PUT",
-        headers: { cookie, origin: "https://app.invalid", "content-type": "application/json" },
-        body: JSON.stringify(data),
-      }),
-      { params: Promise.resolve({ guildId: ADMIN_GUILD }) },
-    );
-
-  // Channels could not be listed: the write is unverified, not rejected
-  // as channel_not_in_guild.
-  const saved = await put({
-    scopeType: "channel", scopeId: CHANNEL_ID,
-    moduleKey: "channels", settingKey: "type", value: "logs",
-  });
-  assert.equal(saved.status, 200);
-  assert.ok((await saved.json()).warnings.includes("channel_unverified"));
-  assert.equal(supabaseWrites.length, 1);
-
-  // Bot confirms the user is not a member anymore: fail closed even
-  // though the OAuth guild snapshot still says admin.
-  memberMissing = true;
-  const denied = await put({
-    scopeType: "guild", moduleKey: "commands", settingKey: "enabled", value: false,
-  });
-  assert.equal(denied.status, 403);
-  assert.equal(supabaseWrites.length, 1);
-});
-
-test("refresh: transient Discord failure keeps the session, invalid grant clears it", async t => {
-  const { getAdminConfig, resolveSession, sealValue, SESSION_COOKIE } =
-    await import("../src/lib/admin/session");
-  const config = getAdminConfig()!;
-  const cookieFor = (expiresAt: number) =>
-    `${SESSION_COOKIE}=${sealValue(config.sessionSecret, {
-      v: 1,
-      accessToken: "test-access-token",
-      refreshToken: "test-refresh-token",
-      expiresAt,
-      scope: "identify guilds",
-      user: { id: USER_ID, username: "admin", globalName: null, avatar: null },
-    })}`;
-  const req = (cookie: string) =>
-    new NextRequest("https://app.invalid/api/admin/me", { headers: { cookie } });
-
-  let tokenStatus = 503;
+  // A later page failing makes the list unknown, not shorter.
+  let calls = 0;
   t.mock.method(globalThis, "fetch", async () =>
-    tokenStatus === 200
-      ? Response.json({
-          access_token: "rotated-access", refresh_token: "rotated-refresh",
-          expires_in: 604800, scope: "identify guilds", token_type: "Bearer",
-        })
-      : new Response(null, { status: tokenStatus }),
-  );
-
-  // Expired + Discord down: no session this request, cookie preserved
-  // so the next request can retry instead of forcing a fresh login.
-  const expired = cookieFor(Date.now() - 1000);
-  assert.deepEqual(await resolveSession(req(expired), config), { session: null, cookie: null });
-
-  // Still valid (inside the 60s refresh window) + Discord down: the
-  // current access token keeps working.
-  const soon = cookieFor(Date.now() + 30_000);
-  const kept = await resolveSession(req(soon), config);
-  assert.equal(kept.session?.accessToken, "test-access-token");
-  assert.equal(kept.cookie, null);
-
-  // Invalid grant (revoked, or Public Client off): clear the cookie.
-  tokenStatus = 400;
-  assert.deepEqual(await resolveSession(req(expired), config), { session: null, cookie: "clear" });
-
-  // Successful refresh rotates both tokens and asks for a cookie rewrite.
-  tokenStatus = 200;
-  const rotated = await resolveSession(req(expired), config);
-  assert.equal(rotated.session?.accessToken, "rotated-access");
-  assert.equal(rotated.session?.refreshToken, "rotated-refresh");
-  assert.equal(rotated.cookie, "set");
+    ++calls === 1 ? Response.json(pageOne) : new Response(null, { status: 503 }));
+  assert.equal(await fetchUserGuilds("test-access-token"), null);
 });

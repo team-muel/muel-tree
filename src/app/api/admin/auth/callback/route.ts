@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_SCOPES,
   clearPendingCookie,
+  createSession,
   exchangeCode,
   fetchCurrentUser,
+  fetchUserGuilds,
   getAdminConfig,
   readPendingCookie,
   redirectUri,
@@ -49,19 +51,18 @@ export async function GET(req: NextRequest) {
   const granted = new Set((token.scope ?? "").split(" ").filter(Boolean));
   if (!ADMIN_SCOPES.every((scope) => granted.has(scope))) return fail("missing_scope");
 
-  const user = await fetchCurrentUser(token.access_token);
-  if (!user) return fail("exchange_failed");
+  // The user token is used for these two reads and then dropped. It is not
+  // revoked here: Discord revokes the whole authorization with it, which
+  // would also end the same user's Activity login.
+  const [user, guilds] = await Promise.all([
+    fetchCurrentUser(token.access_token),
+    fetchUserGuilds(token.access_token),
+  ]);
+  if (!user || !guilds) return fail("exchange_failed");
 
   const res = NextResponse.redirect(new URL(safeReturnTo(pending.returnTo), req.nextUrl.origin));
   res.headers.set("Cache-Control", "private, no-store");
   clearPendingCookie(res, req);
-  setSessionCookie(res, req, config, {
-    v: 1,
-    accessToken: token.access_token,
-    refreshToken: token.refresh_token ?? null,
-    expiresAt: Date.now() + token.expires_in * 1000,
-    scope: token.scope,
-    user,
-  });
+  setSessionCookie(res, req, config, createSession(user, guilds, token.expires_in));
   return res;
 }

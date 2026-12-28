@@ -17,7 +17,6 @@ import {
 type Me = {
   configured: boolean;
   missing: string[];
-  botTokenConfigured?: boolean;
   user: { id: string; username: string; globalName: string | null; avatarUrl: string | null } | null;
 };
 
@@ -26,16 +25,11 @@ type GuildSummary = {
   name: string;
   iconUrl: string | null;
   via: "owner" | "administrator" | "manage_guild";
-  botPresent: boolean | null;
 };
 
 type GuildDetail = {
   guild: { id: string; name: string; iconUrl: string | null; via: GuildSummary["via"] };
-  bot: {
-    status: "not_configured" | "bot_absent" | "unavailable" | "verified";
-    memberRoleIds: string[];
-    channelsKnown: boolean;
-  };
+  channelsKnown: boolean;
   channels: { id: string; name: string; type: number; parentId: string | null; position: number }[];
   settingsStore: "ready" | "unavailable";
   settings: StoredSetting[];
@@ -70,7 +64,6 @@ export function AdminPanel() {
   const [detail, setDetail] = useState<GuildDetail | null>(null);
   const [layer, setLayer] = useState<SettingScope>("guild");
   const [channelId, setChannelId] = useState<string>("");
-  const [manualChannelId, setManualChannelId] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -78,14 +71,15 @@ export function AdminPanel() {
 
   useEffect(() => {
     const error = new URLSearchParams(window.location.search).get("error");
-    if (error) setLoginError(ERROR_LABEL[error] ?? "로그인에 실패했어요.");
     void (async () => {
       const { data } = await fetchJson<Me>("/api/admin/me");
+      if (error) setLoginError(ERROR_LABEL[error] ?? "로그인에 실패했어요.");
       setMe(data ?? { configured: false, missing: [], user: null });
       if (data?.user) {
-        const list = await fetchJson<{ guilds: GuildSummary[] }>("/api/admin/guilds");
+        const list = await fetchJson<{ guilds: GuildSummary[]; unchecked: number }>("/api/admin/guilds");
         if (list.status === 200 && list.data) {
           setGuilds(list.data.guilds);
+          if (list.data.unchecked > 0) setStatus("일부 서버의 권한을 확인하지 못했어요. 잠시 후 새로고침해 주세요.");
         } else {
           // A failed list fetch is not "no administered guilds".
           setGuilds([]);
@@ -95,6 +89,16 @@ export function AdminPanel() {
     })();
   }, []);
 
+  // Drop everything that was shown for the signed-in admin.
+  const endSession = useCallback((message: string | null) => {
+    guildRequest.current++;
+    setDetail(null);
+    setGuilds(null);
+    setStatus(null);
+    setLoginError(message);
+    setMe({ configured: true, missing: [], user: null });
+  }, []);
+
   const selectGuild = useCallback(async (guildId: string) => {
     const request = ++guildRequest.current;
     setStatus(null);
@@ -102,14 +106,16 @@ export function AdminPanel() {
     setChannelId("");
     const { status: code, data } = await fetchJson<GuildDetail>(`/api/admin/guilds/${guildId}`);
     if (request !== guildRequest.current) return; // a newer selection won
-    if (code === 200 && data) {
+    if (code === 401) {
+      endSession("로그인 시간이 끝났어요. 다시 로그인해 주세요.");
+    } else if (code === 200 && data) {
       setDetail(data);
       const firstText = data.channels.find((c) => c.type === 0 || c.type === 5);
       if (firstText) setChannelId(firstText.id);
     } else {
       setStatus("서버 정보를 불러오지 못했어요. 관리자 권한이 있는지 확인해 주세요.");
     }
-  }, []);
+  }, [endSession]);
 
   const save = useCallback(
     async (scopeType: SettingScope, scopeId: string | undefined, moduleKey: string, settingKey: string, value: SettingValue | null) => {
@@ -117,7 +123,7 @@ export function AdminPanel() {
       const saveKey = `${scopeType}:${scopeId ?? ""}:${moduleKey}:${settingKey}`;
       setSaving(saveKey);
       setStatus(null);
-      const { status: code, data } = await fetchJson<{ setting?: StoredSetting; warnings?: string[]; error?: string }>(
+      const { status: code, data } = await fetchJson<{ setting?: StoredSetting; error?: string }>(
         `/api/admin/guilds/${detail.guild.id}/settings`,
         {
           method: "PUT",
@@ -126,6 +132,10 @@ export function AdminPanel() {
         },
       );
       setSaving(null);
+      if (code === 401) {
+        endSession("로그인 시간이 끝났어요. 다시 로그인해 주세요.");
+        return;
+      }
       if (code !== 200) {
         setStatus(
           data?.error === "settings_store_unavailable"
@@ -151,22 +161,16 @@ export function AdminPanel() {
         );
         return { ...prev, settings: data?.setting ? [...rest, data.setting] : rest };
       });
-      const warnings = data?.warnings ?? [];
-      setStatus(
-        warnings.includes("bot_absent")
-          ? "저장했어요. 다만 이 서버에 Muel 봇이 없어, 봇이 들어온 뒤에야 적용돼요."
-          : warnings.includes("channel_unverified")
-            ? "저장했어요. 채널 소속은 봇 토큰이 설정된 뒤에야 검증할 수 있어요."
-            : "저장했어요.",
-      );
+      setStatus("저장했어요.");
     },
-    [detail, me],
+    [detail, me, endSession],
   );
 
   const logout = useCallback(async () => {
-    await fetchJson("/api/admin/auth/logout", { method: "POST" });
-    window.location.href = "/admin";
-  }, []);
+    const { status: code } = await fetchJson("/api/admin/auth/logout", { method: "POST" });
+    if (code === 200) endSession(null);
+    else setStatus("로그아웃하지 못했어요. 다시 시도해 주세요.");
+  }, [endSession]);
 
   const storedValue = useCallback(
     (scopeType: SettingScope, scopeId: string, moduleKey: string, settingKey: string) =>
@@ -209,7 +213,7 @@ export function AdminPanel() {
           ))}
         </ul>
         <p className="mt-5 max-w-xl text-sm leading-relaxed text-ink/55">
-          Discord Developer Portal에서 Public Client를 켜고, 리디렉션 URI에
+          Discord Developer Portal의 리디렉션 URI에
           {" "}<span className="font-mono">/api/admin/auth/callback</span> 경로를 등록해야 합니다.
           자세한 순서는 <span className="font-mono">docs/admin-discord-login.md</span>를 보세요.
         </p>
@@ -234,7 +238,7 @@ export function AdminPanel() {
         </a>
         <p className="mt-5 max-w-xl text-sm leading-relaxed text-ink/55">
           요청 권한은 <span className="font-mono">identify</span>와 <span className="font-mono">guilds</span>뿐이에요.
-          이메일이나 멤버 정보는 받지 않고, 토큰은 브라우저 스크립트에 노출되지 않습니다.
+          이메일은 받지 않고, 로그인 토큰은 확인에만 쓰고 저장하지 않습니다. 30분이 지나면 다시 로그인해요.
         </p>
       </Shell>
     );
@@ -247,7 +251,6 @@ export function AdminPanel() {
           <h1 className="text-3xl font-bold text-ink">Muel 관리 패널</h1>
           <p className="mt-1 text-sm text-ink/55">
             {me.user.globalName ?? me.user.username} 님으로 로그인했어요.
-            {me.botTokenConfigured ? "" : " 봇 토큰이 없어 채널 목록과 봇 존재 여부는 확인할 수 없어요."}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -268,7 +271,7 @@ export function AdminPanel() {
           <p className="mt-3 text-ink/55">서버 목록을 불러오는 중…</p>
         ) : guilds.length === 0 ? (
           <p className="mt-3 max-w-xl leading-relaxed text-ink/65">
-            관리 권한이 있는 서버가 없어요. 서버장·관리자·서버 관리 권한이 있는 서버만 여기에 나타납니다.
+            관리 권한이 있는 서버가 없어요. Muel이 들어가 있고 서버장·관리자·서버 관리 권한이 있는 서버만 여기에 나타납니다.
           </p>
         ) : (
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -293,8 +296,6 @@ export function AdminPanel() {
                   <span className="block truncate font-semibold text-ink">{guild.name}</span>
                   <span className="block text-xs text-ink/50">
                     {VIA_LABEL[guild.via]}
-                    {guild.botPresent === true && " · 봇 있음"}
-                    {guild.botPresent === false && " · 봇 없음"}
                   </span>
                 </span>
               </button>
@@ -326,11 +327,8 @@ export function AdminPanel() {
           </div>
 
           <p className="mt-2 text-sm text-ink/55">
-            {detail.bot.status === "verified" && detail.bot.channelsKnown && "봇이 이 서버에 있고, 역할 기준으로도 관리자 권한을 확인했어요."}
-            {detail.bot.status === "verified" && !detail.bot.channelsKnown && "봇과 관리자 권한은 확인했지만 채널 목록을 불러오지 못했어요. 채널 ID를 직접 입력해 지정할 수 있어요."}
-            {detail.bot.status === "bot_absent" && "이 서버에 Muel 봇이 없어요. 설정은 미리 저장할 수 있고, 봇이 들어온 뒤 적용돼요."}
-            {detail.bot.status === "not_configured" && "봇 토큰이 설정되지 않아 채널 목록 없이 동작해요. 채널 ID를 직접 입력해 지정할 수 있어요."}
-            {detail.bot.status === "unavailable" && "봇 상태를 확인하지 못했어요. OAuth 권한 기준으로만 판단합니다."}
+            지금 역할 기준으로 관리자 권한을 확인했어요.
+            {!detail.channelsKnown && " 채널 목록은 불러오지 못했어요. 새로고침해 다시 시도해 주세요."}
             {detail.settingsStore === "unavailable" && " 설정 저장소 마이그레이션이 아직 적용되지 않아 저장은 되지 않아요."}
           </p>
 
@@ -376,26 +374,9 @@ export function AdminPanel() {
                     ))}
                 </ul>
               ) : (
-                <form
-                  className="mt-4 flex flex-wrap items-center gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (/^\d{15,22}$/.test(manualChannelId)) setChannelId(manualChannelId);
-                  }}
-                >
-                  <label className="text-sm text-ink/60" htmlFor="manual-channel">채널 ID</label>
-                  <input
-                    id="manual-channel"
-                    value={manualChannelId}
-                    onChange={(event) => setManualChannelId(event.target.value.trim())}
-                    inputMode="numeric"
-                    placeholder="123456789012345678"
-                    className="rounded-lg border border-ink/15 px-3 py-2 font-mono text-sm text-ink"
-                  />
-                  <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white">
-                    이 채널 설정하기
-                  </button>
-                </form>
+                <p className="mt-4 text-sm text-ink/55">
+                  {detail.channelsKnown ? "표시할 채널이 없어요." : "채널 목록을 불러온 뒤에 지정할 수 있어요."}
+                </p>
               )}
               {designations.size > 0 && (
                 <p className="mt-4 text-xs text-ink/45">
@@ -403,25 +384,6 @@ export function AdminPanel() {
                     .map((t) => `${t.label} ${designations.get(t.value)?.length ?? 0}개`)
                     .join(" · ")}
                 </p>
-              )}
-              {channelId && detail.channels.length === 0 && (
-                <label className="mt-4 flex items-center gap-2 text-sm text-ink/60">
-                  선택한 채널 타입
-                  <select
-                    aria-label="선택한 채널 타입"
-                    value={channelTypeOf(channelId) ?? ""}
-                    disabled={saving !== null}
-                    onChange={(event) =>
-                      void save("channel", channelId, CHANNEL_TYPE_MODULE, CHANNEL_TYPE_SETTING.key, event.target.value || null)
-                    }
-                    className="rounded-lg border border-ink/15 bg-white px-2 py-1.5 text-sm text-ink"
-                  >
-                    <option value="">미지정</option>
-                    {CHANNEL_TYPES.map((type) => (
-                      <option key={type.value} value={type.value}>{type.label}</option>
-                    ))}
-                  </select>
-                </label>
               )}
             </div>
           )}

@@ -1,75 +1,46 @@
-// Server-only guard shared by admin guild routes: session → live guild
-// list → admin gate → optional bot-token member/role re-check.
+// Server-only guard shared by admin guild routes: session → login-time guild
+// ids → live bot-token check of membership, roles, and permissions.
 
 import { NextRequest, NextResponse } from "next/server";
 import {
+  AdminBasis,
   AdminConfig,
   AdminSession,
-  BotGuildCheck,
-  PartialGuild,
   adminJson,
-  adminVia,
-  applySessionCookie,
   botGuildCheck,
-  fetchUserGuilds,
   getAdminConfig,
-  isGuildAdmin,
   isSnowflake,
   missingAdminEnv,
-  resolveSession,
+  readSession,
 } from "@/lib/admin/session";
 
 export type AdminContext = {
   config: AdminConfig;
   session: AdminSession;
-  guild: PartialGuild;
-  via: "owner" | "administrator" | "manage_guild";
-  bot: BotGuildCheck;
-  /** Apply any session-cookie refresh/clear to the final response. */
-  finish: (res: NextResponse) => NextResponse;
+  guild: { id: string; name: string; icon: string | null };
+  via: AdminBasis;
 };
 
 export type GuardResult =
   | { ok: true; context: AdminContext }
   | { ok: false; response: NextResponse };
 
+const refuse = (data: unknown, status: number): GuardResult => ({ ok: false, response: adminJson(data, status) });
+
 export async function requireAdminGuild(req: NextRequest, guildId: string): Promise<GuardResult> {
   const config = getAdminConfig();
-  if (!config) {
-    return {
-      ok: false,
-      response: adminJson({ error: "admin_not_configured", missing: missingAdminEnv() }, 503),
-    };
-  }
-  if (!isSnowflake(guildId)) {
-    return { ok: false, response: adminJson({ error: "invalid_guild" }, 400) };
-  }
+  if (!config) return refuse({ error: "admin_not_configured", missing: missingAdminEnv() }, 503);
+  if (!isSnowflake(guildId)) return refuse({ error: "invalid_guild" }, 400);
 
-  const resolved = await resolveSession(req, config);
-  const finish = (res: NextResponse) => applySessionCookie(res, req, config, resolved);
-  if (!resolved.session) {
-    return { ok: false, response: finish(adminJson({ error: "login_required" }, 401)) };
-  }
-  const session = resolved.session;
+  const session = readSession(req, config);
+  if (!session) return refuse({ error: "login_required" }, 401);
+  if (!session.guildIds.includes(guildId)) return refuse({ error: "not_guild_admin" }, 403);
 
-  // The guild list is fetched live on every request, so a revoked role or
-  // a guild the user left stops passing the gate immediately — the session
-  // cookie alone never grants admin rights.
-  const guilds = await fetchUserGuilds(session.accessToken);
-  if (!guilds) {
-    return { ok: false, response: finish(adminJson({ error: "discord_unavailable" }, 502)) };
-  }
-  const guild = guilds.find((g) => g.id === guildId);
-  const via = guild ? adminVia(guild) : null;
-  if (!guild || !via || !isGuildAdmin(guild)) {
-    return { ok: false, response: finish(adminJson({ error: "not_guild_admin" }, 403)) };
-  }
-
-  const bot = await botGuildCheck(config, guildId, session.user.id);
-  if (bot.status === "verified" && !bot.computedAdmin) {
-    // Live roles disagree with the OAuth permission snapshot: fail closed.
-    return { ok: false, response: finish(adminJson({ error: "not_guild_admin" }, 403)) };
-  }
-
-  return { ok: true, context: { config, session, guild, via, bot, finish } };
+  // Checked live on every request, so a removed role or a member who left
+  // loses access immediately. The session cookie alone never grants it.
+  const check = await botGuildCheck(config, guildId, session.user.id);
+  if (check.status === "unavailable") return refuse({ error: "discord_unavailable" }, 502);
+  if (check.status === "bot_absent") return refuse({ error: "bot_absent" }, 403);
+  if (check.status !== "admin") return refuse({ error: "not_guild_admin" }, 403);
+  return { ok: true, context: { config, session, guild: check.guild, via: check.via } };
 }

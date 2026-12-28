@@ -48,7 +48,7 @@ Admin dashboard (`/admin`, Discord web login) variables — see
 - `MUEL_ADMIN_SESSION_SECRET` (server-only, 32+ random characters)
 - `MUEL_ADMIN_ORIGIN` (server-only, optional; `NEXT_PUBLIC_SITE_URL` is
   the pinned origin when this is unset)
-- `MUEL_DISCORD_BOT_TOKEN` (server-only, optional bot re-check)
+- `MUEL_DISCORD_BOT_TOKEN` (server-only, required for the live role check)
 
 Do not put server-only values behind a `NEXT_PUBLIC_` prefix.
 

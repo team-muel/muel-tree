@@ -1,18 +1,21 @@
 // Server-only admin dashboard auth: Discord OAuth2 (PKCE S256, public
 // client) + encrypted httpOnly session cookie.
 //
-// Import this only from route handlers. The Discord access/refresh tokens
-// never reach browser JavaScript: they live inside an AES-256-GCM sealed
-// cookie and are only used server-side against discord.com.
+// Import this only from route handlers. The Discord user token is used once,
+// inside the callback, and then dropped: neither the access nor the refresh
+// token is stored anywhere, sealed or not. The session cookie holds only the
+// verified user id/profile and the ids of guilds the user administered at
+// login. It expires within 30 minutes and the user signs in again.
 //
 // Scope decision: `identify guilds` only.
 // - `guilds` returns each guild's owner flag and the user's computed
 //   permission bitfield, which is exactly the admin gate a dashboard needs.
 // - `guilds.members.read` is deliberately NOT requested: a member object
 //   carries role ids but not permissions, so it cannot decide admin status
-//   on its own, and it would widen consent for no decision value. When a
-//   bot token is configured server-side, member/role re-checks use that
-//   instead (see botGuildCheck) with no extra user consent.
+//   on its own, and it would widen consent for no decision value.
+// - The authority on every request is the bot token: live member roles and
+//   guild role permissions (see botGuildCheck). The login-time guild ids can
+//   only narrow what is checked; they never grant access.
 // - No email, no guilds.join, no role_connections.write (the last is also
 //   incompatible with PKCE).
 
@@ -22,7 +25,9 @@ import { NextRequest, NextResponse } from "next/server";
 export const ADMIN_SCOPES = ["identify", "guilds"] as const;
 export const SESSION_COOKIE = "muel_admin_session";
 export const PENDING_COOKIE = "muel_admin_oauth_pending";
-export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+export const SESSION_MAX_AGE_SECONDS = 30 * 60;
+/** Keeps the sealed cookie under the 4 KB browser limit. */
+export const MAX_SESSION_GUILDS = 100;
 const PENDING_MAX_AGE_SECONDS = 10 * 60;
 const DISCORD_API = "https://discord.com/api/v10";
 
@@ -37,8 +42,8 @@ export function isSnowflake(value: unknown): value is string {
 export type AdminConfig = {
   clientId: string;
   sessionSecret: string;
-  /** Optional. Enables bot-presence, channel list, and member/role re-check. */
-  botToken: string | null;
+  /** Required: live member/role authority, bot presence, and channel list. */
+  botToken: string;
   /** Canonical origin for the OAuth redirect URI, when pinned by env. */
   pinnedOrigin: string | null;
 };
@@ -85,12 +90,13 @@ export function getAdminConfig(): AdminConfig | null {
   const clientId = configuredClientId();
   const sessionSecret = envValue("MUEL_ADMIN_SESSION_SECRET");
   const pinnedOrigin = configuredPinnedOrigin();
-  if (!isSnowflake(clientId) || !sessionSecret || sessionSecret.length < 32) return null;
+  const botToken = envValue("MUEL_DISCORD_BOT_TOKEN");
+  if (!isSnowflake(clientId) || !sessionSecret || sessionSecret.length < 32 || !botToken) return null;
   if (pinnedOrigin === "invalid") return null;
   return {
     clientId,
     sessionSecret,
-    botToken: envValue("MUEL_DISCORD_BOT_TOKEN") ?? null,
+    botToken,
     pinnedOrigin,
   };
 }
@@ -103,6 +109,7 @@ export function missingAdminEnv(): string[] {
   }
   const secret = envValue("MUEL_ADMIN_SESSION_SECRET");
   if (!secret || secret.length < 32) missing.push("MUEL_ADMIN_SESSION_SECRET (32자 이상)");
+  if (!envValue("MUEL_DISCORD_BOT_TOKEN")) missing.push("MUEL_DISCORD_BOT_TOKEN");
   if (configuredPinnedOrigin() === "invalid") {
     missing.push("MUEL_ADMIN_ORIGIN 또는 NEXT_PUBLIC_SITE_URL (https origin 형식)");
   }
@@ -214,20 +221,26 @@ export type AdminUser = {
 };
 
 export type AdminSession = {
-  v: 1;
-  accessToken: string;
-  refreshToken: string | null;
-  /** Access-token expiry, epoch ms. */
+  v: 2;
+  /** Session expiry, epoch ms. Checked server-side, not only by the cookie. */
   expiresAt: number;
-  scope: string;
   user: AdminUser;
+  /** Guilds administered at login. Narrows live checks; never grants access. */
+  guildIds: string[];
 };
 
+export function createSession(user: AdminUser, guilds: PartialGuild[], tokenLifetimeSeconds: number): AdminSession {
+  const lifetime = Math.min(SESSION_MAX_AGE_SECONDS, Math.max(0, tokenLifetimeSeconds));
+  return {
+    v: 2,
+    expiresAt: Date.now() + lifetime * 1000,
+    user,
+    guildIds: guilds.filter(isGuildAdmin).slice(0, MAX_SESSION_GUILDS).map((guild) => guild.id),
+  };
+}
+
 export function setSessionCookie(res: NextResponse, req: NextRequest, config: AdminConfig, session: AdminSession) {
-  const remaining = Math.floor((session.expiresAt - Date.now()) / 1000);
-  const maxAge = session.refreshToken
-    ? SESSION_MAX_AGE_SECONDS
-    : Math.max(0, Math.min(SESSION_MAX_AGE_SECONDS, remaining));
+  const maxAge = Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000));
   res.cookies.set(SESSION_COOKIE, sealValue(config.sessionSecret, session), cookieOptions(req, maxAge, "/api/admin"));
 }
 
@@ -235,15 +248,16 @@ export function clearSessionCookie(res: NextResponse, req: NextRequest) {
   res.cookies.set(SESSION_COOKIE, "", cookieOptions(req, 0, "/api/admin"));
 }
 
-function readSessionCookie(req: NextRequest, config: AdminConfig): AdminSession | null {
+export function readSession(req: NextRequest, config: AdminConfig): AdminSession | null {
   const raw = req.cookies.get(SESSION_COOKIE)?.value;
   if (!raw) return null;
   const session = unsealValue<AdminSession>(config.sessionSecret, raw);
   if (
-    !session || session.v !== 1 ||
-    typeof session.accessToken !== "string" ||
+    !session || session.v !== 2 ||
     typeof session.expiresAt !== "number" ||
-    !isSnowflake(session.user?.id)
+    session.expiresAt <= Date.now() ||
+    !isSnowflake(session.user?.id) ||
+    !Array.isArray(session.guildIds) || !session.guildIds.every(isSnowflake)
   ) {
     return null;
   }
@@ -254,40 +268,10 @@ function readSessionCookie(req: NextRequest, config: AdminConfig): AdminSession 
 
 type TokenResponse = {
   access_token: string;
-  refresh_token?: string;
   expires_in: number;
   scope: string;
   token_type: string;
 };
-
-type TokenResult =
-  | { ok: true; token: TokenResponse }
-  | { ok: false; kind: "invalid" | "transient" };
-
-async function tokenRequest(body: URLSearchParams): Promise<TokenResult> {
-  try {
-    const res = await fetch(`${DISCORD_API}/oauth2/token`, {
-      method: "POST",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-    if (!res.ok) {
-      // 400/401 (invalid_grant, invalid_client, …) will never succeed on
-      // retry; 429/5xx and network failures may. Callers treat them
-      // differently so a Discord outage does not destroy sessions.
-      return { ok: false, kind: res.status === 400 || res.status === 401 ? "invalid" : "transient" };
-    }
-    const data = (await res.json()) as Partial<TokenResponse>;
-    if (typeof data.access_token !== "string" || typeof data.expires_in !== "number") {
-      return { ok: false, kind: "transient" };
-    }
-    return { ok: true, token: data as TokenResponse };
-  } catch {
-    return { ok: false, kind: "transient" };
-  }
-}
 
 export async function exchangeCode(
   config: AdminConfig,
@@ -295,88 +279,28 @@ export async function exchangeCode(
   verifier: string,
   uri: string,
 ): Promise<TokenResponse | null> {
-  const result = await tokenRequest(new URLSearchParams({
-    client_id: config.clientId,
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: uri,
-    code_verifier: verifier,
-  }));
-  return result.ok ? result.token : null;
-}
-
-function refreshSession(config: AdminConfig, session: AdminSession): Promise<TokenResult> {
-  if (!session.refreshToken) return Promise.resolve({ ok: false, kind: "invalid" });
-  // Refresh with auth method `none` is accepted only for applications
-  // configured as public clients — that portal toggle is a rollout step.
-  // If it is off, Discord rejects the grant and the admin signs in again.
-  return tokenRequest(new URLSearchParams({
-    client_id: config.clientId,
-    grant_type: "refresh_token",
-    refresh_token: session.refreshToken,
-  }));
-}
-
-export async function revokeToken(config: AdminConfig, token: string): Promise<void> {
   try {
-    await fetch(`${DISCORD_API}/oauth2/token/revoke`, {
+    const res = await fetch(`${DISCORD_API}/oauth2/token`, {
       method: "POST",
       cache: "no-store",
-      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: config.clientId, token }),
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: uri,
+        code_verifier: verifier,
+      }),
     });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<TokenResponse>;
+    if (typeof data.access_token !== "string" || typeof data.expires_in !== "number") return null;
+    return data as TokenResponse;
   } catch {
-    // Best effort: the sealed cookie is cleared either way.
+    return null;
   }
-}
-
-/**
- * Resolve the session, refreshing the access token when it is expired or
- * about to expire. When `refreshed`/`expired` is set the caller must apply
- * the cookie change to its response via applySessionCookie().
- */
-export async function resolveSession(
-  req: NextRequest,
-  config: AdminConfig,
-): Promise<{ session: AdminSession | null; cookie: "set" | "clear" | null }> {
-  const session = readSessionCookie(req, config);
-  if (!session) return { session: null, cookie: null };
-  if (session.expiresAt > Date.now() + 60_000) return { session, cookie: null };
-
-  const refreshed = await refreshSession(config, session);
-  if (!refreshed.ok) {
-    if (refreshed.kind === "transient") {
-      // Discord unreachable/5xx: keep the sealed cookie so the next
-      // request can retry the refresh. A still-valid access token keeps
-      // working; an expired one reports login_required without
-      // destroying the session.
-      return session.expiresAt > Date.now()
-        ? { session, cookie: null }
-        : { session: null, cookie: null };
-    }
-    return { session: null, cookie: "clear" };
-  }
-  const token = refreshed.token;
-  const next: AdminSession = {
-    ...session,
-    accessToken: token.access_token,
-    refreshToken: token.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + token.expires_in * 1000,
-    scope: token.scope ?? session.scope,
-  };
-  return { session: next, cookie: "set" };
-}
-
-export function applySessionCookie(
-  res: NextResponse,
-  req: NextRequest,
-  config: AdminConfig,
-  resolved: { session: AdminSession | null; cookie: "set" | "clear" | null },
-) {
-  if (resolved.cookie === "set" && resolved.session) setSessionCookie(res, req, config, resolved.session);
-  if (resolved.cookie === "clear") clearSessionCookie(res, req);
-  return res;
 }
 
 // ── Discord API reads ───────────────────────────────────────────────────────
@@ -442,8 +366,8 @@ async function fetchAllGuilds(authorization: string): Promise<PartialGuild[] | n
     const query = new URLSearchParams({ limit: "200" });
     if (after) query.set("after", after);
     const res = await discordGet<unknown>(authorization, `/users/@me/guilds?${query}`);
-    if (!res.ok) return page === 0 ? null : all;
-    if (!Array.isArray(res.data)) return page === 0 ? null : all;
+    // An incomplete list is unknown, not "fewer guilds".
+    if (!res.ok || !Array.isArray(res.data)) return null;
     // Paginate on the raw page, not the parsed batch: entries dropped by
     // parseGuilds must not look like a short final page or shift `after`.
     const raw = res.data as Record<string, unknown>[];
@@ -460,55 +384,19 @@ export function fetchUserGuilds(accessToken: string) {
   return fetchAllGuilds(`Bearer ${accessToken}`);
 }
 
-/**
- * Bot presence for the guilds actually being listed, checked per guild.
- * Listing every guild the bot has joined (`/users/@me/guilds` as the bot)
- * silently truncates once the bot passes the page cap and would report
- * `botPresent: false` for guilds it is really in. `null` means Discord
- * could not be checked — presence is never guessed.
- */
-export async function fetchBotPresence(
-  botToken: string,
-  guildIds: readonly string[],
-): Promise<Map<string, boolean | null>> {
-  const presence = new Map<string, boolean | null>();
-  const queue = [...guildIds];
-  const workers = Array.from({ length: Math.min(8, queue.length) }, async () => {
-    for (let guildId = queue.shift(); guildId !== undefined; guildId = queue.shift()) {
-      const res = await discordGet<unknown>(`Bot ${botToken}`, `/guilds/${guildId}`);
-      presence.set(
-        guildId,
-        res.ok ? true : res.status === 403 || res.status === 404 ? false : null,
-      );
-    }
-  });
-  await Promise.all(workers);
-  return presence;
-}
-
-/** Admin gate: guild owner, ADMINISTRATOR, or MANAGE_GUILD. */
+/** Login-time candidate filter: guild owner, ADMINISTRATOR, or MANAGE_GUILD. */
 export function isGuildAdmin(guild: PartialGuild): boolean {
-  if (guild.owner) return true;
-  let permissions: bigint;
   try {
-    permissions = BigInt(guild.permissions);
+    return basisFor(guild.owner, BigInt(guild.permissions)) !== null;
   } catch {
-    return false;
+    return guild.owner;
   }
-  return (
-    (permissions & PERMISSION_ADMINISTRATOR) === PERMISSION_ADMINISTRATOR ||
-    (permissions & PERMISSION_MANAGE_GUILD) === PERMISSION_MANAGE_GUILD
-  );
 }
 
-export function adminVia(guild: PartialGuild): "owner" | "administrator" | "manage_guild" | null {
-  if (guild.owner) return "owner";
-  let permissions: bigint;
-  try {
-    permissions = BigInt(guild.permissions);
-  } catch {
-    return null;
-  }
+export type AdminBasis = "owner" | "administrator" | "manage_guild";
+
+function basisFor(owner: boolean, permissions: bigint): AdminBasis | null {
+  if (owner) return "owner";
   if ((permissions & PERMISSION_ADMINISTRATOR) === PERMISSION_ADMINISTRATOR) return "administrator";
   if ((permissions & PERMISSION_MANAGE_GUILD) === PERMISSION_MANAGE_GUILD) return "manage_guild";
   return null;
@@ -524,109 +412,72 @@ export type GuildChannel = {
 };
 
 export type BotGuildCheck =
-  | { status: "not_configured" }
   | { status: "bot_absent" }
   | { status: "unavailable" }
-  | {
-      status: "verified";
-      memberRoleIds: string[];
-      /** Recomputed from guild roles; false overrides the OAuth snapshot. */
-      computedAdmin: boolean;
-      channels: GuildChannel[];
-      /**
-       * False when the channel list could not be fetched: `channels` is
-       * then unknown, not empty, and channel writes must warn as
-       * unverified instead of being rejected as not-in-guild.
-       */
-      channelsKnown: boolean;
-    };
+  | { status: "not_admin" }
+  | { status: "admin"; guild: { id: string; name: string; icon: string | null }; via: AdminBasis };
 
 /**
- * Optional server-side re-check with the bot token. The OAuth `guilds`
- * permission bitfield stays the primary gate; this adds bot presence, the
- * member's role ids, a permission recomputation from live roles, and the
- * channel list (which no user scope can provide). The bot token must stay
- * server-only — it is never sent to the browser.
+ * The authority for every admin request, using the bot token: is the bot in
+ * the guild, is this user a member right now, and do their live roles carry
+ * owner / ADMINISTRATOR / MANAGE_GUILD? Anything Discord does not answer is
+ * "unavailable" and must be refused, never treated as a yes or as "not an
+ * admin". The bot token stays server-only.
  */
 export async function botGuildCheck(
   config: AdminConfig,
   guildId: string,
   userId: string,
 ): Promise<BotGuildCheck> {
-  if (!config.botToken) return { status: "not_configured" };
   const auth = `Bot ${config.botToken}`;
-
-  const guild = await discordGet<{ owner_id?: unknown }>(auth, `/guilds/${guildId}`);
-  if (!guild.ok) {
-    return guild.status === 403 || guild.status === 404
-      ? { status: "bot_absent" }
-      : { status: "unavailable" };
-  }
-
-  const [member, roles, channels] = await Promise.all([
+  const [guild, member] = await Promise.all([
+    discordGet<{ name?: unknown; icon?: unknown; owner_id?: unknown; roles?: unknown }>(auth, `/guilds/${guildId}`),
     discordGet<{ roles?: unknown }>(auth, `/guilds/${guildId}/members/${userId}`),
-    discordGet<unknown>(auth, `/guilds/${guildId}/roles`),
-    discordGet<unknown>(auth, `/guilds/${guildId}/channels`),
   ]);
-
-  const parsedChannels: GuildChannel[] = [];
-  const channelsKnown = channels.ok && Array.isArray(channels.data);
-  if (channelsKnown) {
-    for (const channel of channels.data as Record<string, unknown>[]) {
-      if (!isSnowflake(channel.id) || typeof channel.name !== "string" || typeof channel.type !== "number") continue;
-      parsedChannels.push({
-        id: channel.id,
-        name: channel.name,
-        type: channel.type,
-        parentId: isSnowflake(channel.parent_id) ? channel.parent_id : null,
-        position: typeof channel.position === "number" ? channel.position : 0,
-      });
-    }
-    parsedChannels.sort((a, b) => a.position - b.position);
+  if (!guild.ok) {
+    return guild.status === 403 || guild.status === 404 ? { status: "bot_absent" } : { status: "unavailable" };
+  }
+  if (!member.ok) return member.status === 404 ? { status: "not_admin" } : { status: "unavailable" };
+  // GET /guilds/{id} includes the full role list with permission bitfields.
+  if (
+    typeof guild.data.name !== "string" || !isSnowflake(guild.data.owner_id) ||
+    !Array.isArray(guild.data.roles) || !Array.isArray(member.data.roles)
+  ) {
+    return { status: "unavailable" };
   }
 
-  if (!member.ok && member.status === 404) {
-    // The bot is in the guild and Discord says this user is not a member:
-    // the OAuth snapshot is stale. Fail closed like a role demotion.
-    return {
-      status: "verified",
-      memberRoleIds: [],
-      computedAdmin: false,
-      channels: parsedChannels,
-      channelsKnown,
-    };
+  // @everyone's role id equals the guild id.
+  const held = new Set<unknown>([guildId, ...member.data.roles]);
+  let permissions = BigInt(0);
+  for (const role of guild.data.roles as Record<string, unknown>[]) {
+    if (!held.has(role.id) || typeof role.permissions !== "string" || !/^\d{1,20}$/.test(role.permissions)) continue;
+    permissions |= BigInt(role.permissions);
   }
-  if (!member.ok || !roles.ok) return { status: "unavailable" };
-
-  const memberRoleIds = Array.isArray(member.data.roles)
-    ? member.data.roles.filter(isSnowflake)
-    : [];
-  const rolePermissions = new Map<string, bigint>();
-  if (Array.isArray(roles.data)) {
-    for (const role of roles.data as Record<string, unknown>[]) {
-      if (!isSnowflake(role.id) || typeof role.permissions !== "string") continue;
-      try {
-        rolePermissions.set(role.id, BigInt(role.permissions));
-      } catch {
-        // Skip malformed role rows; the OAuth gate still applies.
-      }
-    }
-  }
-  // @everyone role id equals the guild id.
-  let permissions = rolePermissions.get(guildId) ?? BigInt(0);
-  for (const roleId of memberRoleIds) permissions |= rolePermissions.get(roleId) ?? BigInt(0);
-  const computedAdmin =
-    guild.data.owner_id === userId ||
-    (permissions & PERMISSION_ADMINISTRATOR) === PERMISSION_ADMINISTRATOR ||
-    (permissions & PERMISSION_MANAGE_GUILD) === PERMISSION_MANAGE_GUILD;
-
+  const via = basisFor(guild.data.owner_id === userId, permissions);
+  if (!via) return { status: "not_admin" };
   return {
-    status: "verified",
-    memberRoleIds,
-    computedAdmin,
-    channels: parsedChannels,
-    channelsKnown,
+    status: "admin",
+    guild: { id: guildId, name: guild.data.name, icon: typeof guild.data.icon === "string" ? guild.data.icon : null },
+    via,
   };
+}
+
+/** Null means the list could not be fetched: unknown, not empty. */
+export async function fetchGuildChannels(config: AdminConfig, guildId: string): Promise<GuildChannel[] | null> {
+  const res = await discordGet<unknown>(`Bot ${config.botToken}`, `/guilds/${guildId}/channels`);
+  if (!res.ok || !Array.isArray(res.data)) return null;
+  const channels: GuildChannel[] = [];
+  for (const channel of res.data as Record<string, unknown>[]) {
+    if (!isSnowflake(channel.id) || typeof channel.name !== "string" || typeof channel.type !== "number") continue;
+    channels.push({
+      id: channel.id,
+      name: channel.name,
+      type: channel.type,
+      parentId: isSnowflake(channel.parent_id) ? channel.parent_id : null,
+      position: typeof channel.position === "number" ? channel.position : 0,
+    });
+  }
+  return channels.sort((a, b) => a.position - b.position);
 }
 
 // ── Route helpers ───────────────────────────────────────────────────────────
@@ -660,7 +511,7 @@ export function safeReturnTo(value: string | null): string {
   return "/admin";
 }
 
-export function guildIconUrl(guild: PartialGuild): string | null {
+export function guildIconUrl(guild: { id: string; icon: string | null }): string | null {
   return guild.icon
     ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=128`
     : null;
