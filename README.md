@@ -36,3 +36,10 @@ npm run lint
 npm run typecheck
 npm run dev
 ```
+
+## Admin dashboard
+
+- `/admin` is the Discord web-login management panel (PKCE S256, public
+  client, `identify guilds` scopes): server selection for guilds the user
+  administers, then module settings across guild/channel/user layers.
+  Setup and design decisions: [docs/admin-discord-login.md](docs/admin-discord-login.md).

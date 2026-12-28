@@ -1,6 +1,6 @@
 # Muel Tree Deployment Operations
 
-Last updated: 2026-05-14
+Last updated: 2026-12-28
 
 ## Runtime Boundary
 
@@ -39,6 +39,16 @@ Server-only variables:
 
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `TOSS_SECRET_KEY`
+
+Admin dashboard (`/admin`, Discord web login) variables — see
+`docs/admin-discord-login.md` for the full rollout checklist:
+
+- `NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID` (public; falls back to
+  `NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID` while both point at the Muel app)
+- `MUEL_ADMIN_SESSION_SECRET` (server-only, 32+ random characters)
+- `MUEL_ADMIN_ORIGIN` (server-only, optional; `NEXT_PUBLIC_SITE_URL` is
+  the pinned origin when this is unset)
+- `MUEL_DISCORD_BOT_TOKEN` (server-only, optional bot re-check)
 
 Do not put server-only values behind a `NEXT_PUBLIC_` prefix.
 
