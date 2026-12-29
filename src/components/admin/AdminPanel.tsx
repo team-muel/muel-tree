@@ -13,6 +13,7 @@ import {
   StoredSetting,
   adminModules,
   resolveSetting,
+  resolveSettingEditorValue,
 } from "@/config/admin-modules";
 
 type Me = {
@@ -501,7 +502,9 @@ function SettingControl({
     userId,
   });
   const disabled = saving || (layer === "channel" && !channelId);
-  const current = stored?.value ?? definition.defaultValue;
+  const current = resolveSettingEditorValue(definition, moduleKey, detail.settings, {
+    guildId: detail.guild.id, channelId: channelId || undefined, userId,
+  }, layer);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -512,7 +515,7 @@ function SettingControl({
           현재 적용값: {formatValue(definition, resolved.value)}
           {" · "}
           {resolved.source === "default" ? "기본값" : `${SCOPE_LABEL[resolved.source]} 층`}
-          {stored ? "" : " · 이 층에는 저장된 값 없음"}
+          {stored ? "" : ` · 이 층 저장값 없음 (${layer === "guild" ? "기본값" : "서버 설정 상속"}: ${formatValue(definition, current)})`}
         </p>
       </div>
       <div className="flex items-center gap-2">
@@ -548,7 +551,7 @@ function SettingControl({
             onClick={() => onSave(null)}
             className="rounded-full border border-ink/15 px-3 py-1.5 text-xs font-semibold text-ink/60 transition hover:border-ink/40 disabled:opacity-40"
           >
-            기본값으로
+            {layer === "guild" ? "기본값으로" : "상속값으로"}
           </button>
         )}
       </div>

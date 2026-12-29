@@ -248,3 +248,22 @@ export function resolveSetting(
   }
   return winner;
 }
+
+/** Resolve the value a layer editor should show, independently of the
+ * effective channel/user context. An explicit local override remains
+ * visible even when a guild gate suppresses it. A missing override inherits
+ * the guild value (or registry default), not an unrelated narrower layer.
+ */
+export function resolveSettingEditorValue(
+  definition: SettingDefinition,
+  moduleKey: string,
+  rows: readonly StoredSetting[],
+  context: { guildId: string; channelId?: string; userId: string },
+  layer: SettingScope,
+): SettingValue {
+  const scopeId = layer === "guild" ? context.guildId : layer === "channel" ? context.channelId : context.userId;
+  const local = scopeId && rows.find(row => row.scopeType === layer && row.scopeId === scopeId &&
+    row.moduleKey === moduleKey && row.settingKey === definition.key && isValidSettingValue(definition, row.value));
+  if (local) return local.value;
+  return resolveSetting(definition, moduleKey, rows.filter(row => row.scopeType === "guild"), context).value;
+}

@@ -336,6 +336,31 @@ test("three-layer resolution: precedence, defaults, and the guild ceiling on gat
   );
 });
 
+test("layer editors show inherited values and preserve explicit local overrides", async () => {
+  const { getSettingDefinition, resolveSetting, resolveSettingEditorValue } = await import("../src/config/admin-modules");
+  const ctx = { guildId: ADMIN_GUILD, channelId: CHANNEL_ID, userId: USER_ID };
+  const row = (scopeType: "guild" | "channel" | "user", scopeId: string, value: boolean | string, moduleKey = "notifications", settingKey = "enabled") => ({ scopeType, scopeId, value, moduleKey, settingKey, updatedBy: USER_ID, updatedAt: "2026-12-29T00:00:00Z" });
+  const logs = getSettingDefinition("member-logs", "enabled")!;
+  const guildOn = row("guild", ADMIN_GUILD, true, "member-logs");
+  // Previously the missing channel override displayed false, and the first click saved true.
+  const current = resolveSettingEditorValue(logs, "member-logs", [guildOn], ctx, "channel");
+  assert.equal(current, true);
+  assert.equal(current !== true, false);
+  const enabled = getSettingDefinition("notifications", "enabled")!;
+  const rows = [row("guild", ADMIN_GUILD, true), row("user", USER_ID, false)];
+  assert.equal(resolveSettingEditorValue(enabled, "notifications", rows, ctx, "channel"), true);
+  assert.equal(resolveSetting(enabled, "notifications", rows, ctx).value, false);
+  const narrowerOn = [row("guild", ADMIN_GUILD, false), row("channel", CHANNEL_ID, true)];
+  assert.equal(resolveSettingEditorValue(enabled, "notifications", narrowerOn, ctx, "guild"), false);
+  assert.equal(resolveSettingEditorValue(enabled, "notifications", narrowerOn, ctx, "channel"), true);
+  assert.equal(resolveSetting(enabled, "notifications", narrowerOn, ctx).value, false);
+  const delivery = getSettingDefinition("notifications", "delivery")!;
+  const parent = row("guild", ADMIN_GUILD, "dm", "notifications", "delivery");
+  assert.equal(resolveSettingEditorValue(delivery, "notifications", [parent], ctx, "user"), "dm");
+  assert.equal(resolveSettingEditorValue(delivery, "notifications", [parent, row("user", USER_ID, "channel", "notifications", "delivery")], ctx, "user"), "channel");
+  assert.equal(resolveSettingEditorValue(delivery, "notifications", [], ctx, "user"), "channel");
+});
+
 test("config treats blank env as unset and validates client id / https pinned origin", async () => {
   const { getAdminConfig, missingAdminEnv, safeReturnTo } = await import("../src/lib/admin/session");
   const saved = { ...process.env };
