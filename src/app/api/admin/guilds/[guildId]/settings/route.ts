@@ -27,8 +27,12 @@ const bodySchema = z.object({
 });
 
 // Save one module setting at one layer. Validation order: same-origin →
-// session → live admin gate → registry (module/setting/scope/value) →
-// channel membership when the bot can verify it → store.
+// server session → live admin gate with verified bot installation →
+// registry (module/setting/scope/value) → channel membership against the
+// guild's live channel list → store. Channel membership that cannot be
+// verified (channel list unavailable) or does not hold (channel belongs
+// to another guild) fails closed before any upsert/delete — channel rows
+// are never saved as unverified.
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ guildId: string }> },
@@ -52,41 +56,36 @@ export async function PUT(
   }
 
   let scopeId: string;
-  const warnings: string[] = [];
   if (scopeType === "guild") {
     if (parsed.data.scopeId && parsed.data.scopeId !== guild.id) {
       return finish(adminJson({ error: "invalid_setting" }, 400));
     }
     scopeId = guild.id;
   } else if (scopeType === "user") {
-    if (parsed.data.scopeId && parsed.data.scopeId !== session.user.id) {
+    if (parsed.data.scopeId && parsed.data.scopeId !== session.actorId) {
       return finish(adminJson({ error: "invalid_setting" }, 400));
     }
-    scopeId = session.user.id;
+    scopeId = session.actorId;
   } else {
     if (!isSnowflake(parsed.data.scopeId)) {
       return finish(adminJson({ error: "invalid_setting" }, 400));
     }
     scopeId = parsed.data.scopeId;
-    if (bot.status === "verified" && bot.channelsKnown) {
-      if (!bot.channels.some((channel) => channel.id === scopeId)) {
-        return finish(adminJson({ error: "channel_not_in_guild" }, 400));
-      }
-    } else {
-      // Without a bot token, with the bot absent, or when the channel
-      // list could not be fetched, channel membership cannot be verified
-      // here. The row is inert configuration; the bot must re-validate
-      // channel.guild_id before acting on it.
-      warnings.push("channel_unverified");
+    if (!bot.channelsKnown) {
+      // Membership is unknown, not empty: refuse the write (including
+      // resets) instead of storing a row for a channel that may belong
+      // to another guild.
+      return finish(adminJson({ error: "channel_list_unavailable" }, 502));
+    }
+    if (!bot.channels.some((channel) => channel.id === scopeId)) {
+      return finish(adminJson({ error: "channel_not_in_guild" }, 400));
     }
   }
-  if (bot.status === "bot_absent") warnings.push("bot_absent");
-  if (bot.status === "not_configured") warnings.push("bot_not_configured");
 
   try {
     if (value === null) {
       await deleteSetting({ guildId: guild.id, scopeType, scopeId, moduleKey, settingKey });
-      return finish(adminJson({ ok: true, reset: true, warnings }));
+      return finish(adminJson({ ok: true, reset: true, warnings: [] }));
     }
     const saved = await upsertSetting({
       guildId: guild.id,
@@ -95,9 +94,9 @@ export async function PUT(
       moduleKey,
       settingKey,
       value,
-      updatedBy: session.user.id,
+      updatedBy: session.actorId,
     });
-    return finish(adminJson({ ok: true, setting: saved, warnings }));
+    return finish(adminJson({ ok: true, setting: saved, warnings: [] }));
   } catch (error) {
     if (error instanceof SettingsStoreUnavailable) {
       return finish(adminJson({ error: "settings_store_unavailable" }, 503));

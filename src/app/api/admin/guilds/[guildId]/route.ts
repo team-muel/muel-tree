@@ -7,9 +7,10 @@ export const dynamic = "force-dynamic";
 
 // One manageable guild: admin basis, bot verification state, channel list
 // (bot token only), and stored settings across the guild/channel/user
-// layers. Settings-store absence is reported as a setup state so the UI
-// can still show the login → server-selection flow before the migration
-// is applied.
+// layers. The guard has already verified bot installation and live admin
+// roles — an unverified guild never reaches this handler. Settings-store
+// absence is reported as a setup state so the UI can still show the
+// login → server-selection flow before the migration is applied.
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ guildId: string }> },
@@ -22,7 +23,7 @@ export async function GET(
   let settings: Awaited<ReturnType<typeof listSettings>> = [];
   let settingsStore: "ready" | "unavailable" = "ready";
   try {
-    settings = await listSettings(guild.id, session.user.id);
+    settings = await listSettings(guild.id, session.actorId);
   } catch (error) {
     if (error instanceof SettingsStoreUnavailable) {
       settingsStore = "unavailable";
@@ -36,10 +37,10 @@ export async function GET(
       guild: { id: guild.id, name: guild.name, iconUrl: guildIconUrl(guild), via },
       bot: {
         status: bot.status,
-        memberRoleIds: bot.status === "verified" ? bot.memberRoleIds : [],
-        channelsKnown: bot.status === "verified" ? bot.channelsKnown : false,
+        memberRoleIds: bot.memberRoleIds,
+        channelsKnown: bot.channelsKnown,
       },
-      channels: bot.status === "verified" ? bot.channels : [],
+      channels: bot.channels,
       settingsStore,
       settings,
     }),

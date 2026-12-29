@@ -46,9 +46,11 @@ Admin dashboard (`/admin`, Discord web login) variables — see
 - `NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID` (public; falls back to
   `NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID` while both point at the Muel app)
 - `MUEL_ADMIN_SESSION_SECRET` (server-only, 32+ random characters)
-- `MUEL_ADMIN_ORIGIN` (server-only, optional; `NEXT_PUBLIC_SITE_URL` is
-  the pinned origin when this is unset)
-- `MUEL_DISCORD_BOT_TOKEN` (server-only, optional bot re-check)
+- `MUEL_ADMIN_ORIGIN` (server-only, optional https origin;
+  `NEXT_PUBLIC_SITE_URL` is the pinned origin when this is unset)
+- `MUEL_DISCORD_BOT_TOKEN` (server-only; required to open a guild —
+  bot installation, channel list, and member/role verification fail
+  closed without it)
 
 Do not put server-only values behind a `NEXT_PUBLIC_` prefix.
 

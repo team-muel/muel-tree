@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { AdminPanel } from "@/components/admin/AdminPanel";
 
@@ -11,5 +12,9 @@ export const metadata: Metadata = {
 // surface: /admin → Discord OAuth (PKCE) → server selection → module
 // settings. See docs/admin-discord-login.md.
 export default function AdminPage() {
-  return <AdminPanel />;
+  return (
+    <Suspense fallback={null}>
+      <AdminPanel />
+    </Suspense>
+  );
 }

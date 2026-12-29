@@ -1,41 +1,74 @@
 # Admin dashboard: Discord web login
 
 Dyno/Kamibot-style web dashboard at `/admin`, separate from the Discord
-Activity surface (`/weave`, `/game`). Flow:
+Activity surface (`/weave`, `/game`). The flow follows the web-only
+contract in `src/lib/muel-web-admin-contract.ts`
+(`startWebOAuth` / `finishWebOAuth` / `authorizeWebGuild`):
 
 ```text
 /admin
-  → GET /api/admin/auth/login        (state + PKCE S256, sealed cookie)
-  → discord.com/oauth2/authorize     (scope: identify guilds)
-  → GET /api/admin/auth/callback     (code + code_verifier, no client_secret)
-  → sealed httpOnly session cookie   (tokens never reach browser JS)
-  → GET /api/admin/guilds            (only guilds the user administers)
-  → GET /api/admin/guilds/[guildId]  (admin basis, bot check, channels, settings)
+  → GET /api/muel/admin/auth/login     (state + PKCE S256 stored server-side,
+                                        browser cookie = opaque handle, 5 min)
+  → discord.com/oauth2/authorize       (scope: exactly identify guilds)
+  → GET /api/muel/admin/auth/callback  (iss must be https://discord.com,
+                                        atomic single-use transaction consume,
+                                        code + code_verifier, no client_secret)
+  → server-side session row            (browser cookie = opaque session id,
+                                        absolute expiry min(30 min, expires_in),
+                                        no refresh token stored or used)
+  → GET /api/admin/guilds              (only guilds the user administers,
+                                        annotated with bot presence)
+  → GET /api/admin/guilds/[guildId]    (verified bot + live admin roles only)
   → PUT /api/admin/guilds/[guildId]/settings   (one setting, one layer)
 ```
 
 ## Decisions
 
-### PKCE S256 + public client
+### Server-owned sessions, opaque cookies, no refresh
+
+- The browser never holds a Discord token or PKCE verifier. Cookies
+  carry only opaque 43-char ids: a pending-transaction handle during
+  login (5-minute lifetime) and a session id afterwards.
+- Pending transactions and sessions live in the shared Supabase store
+  (`src/lib/admin/auth-store.ts`, tables in
+  `supabase/migrations/006_admin_auth_sessions.sql`), keyed by SHA-256
+  hashes of the opaque ids with AES-256-GCM sealed payloads
+  (`MUEL_ADMIN_SESSION_SECRET`). A database read alone exposes neither
+  verifier nor access token.
+- Transaction consumption is one atomic `DELETE ... RETURNING` filtered
+  by handle hash + state hash + expiry, so exactly one callback across
+  all instances can obtain the verifier. Sessions can be invalidated
+  server-side at any time by deleting the row (logout does this, plus
+  best-effort access-token revocation), independent of the browser.
+- **No refresh token is stored or used.** Session expiry is absolute:
+  `min(30 minutes, Discord expires_in)`, enforced by the contract, the
+  store row, and the cookie `Max-Age`. Expiry means signing in again.
+- If the auth store is unavailable (migration not applied, database
+  down), login and guild access fail closed with a setup/unavailable
+  state. There is no fallback to cookie-held tokens.
+
+### PKCE S256 + public-client exchange
 
 - Every login generates a fresh `code_verifier`; only the S256
   `code_challenge` is sent to Discord. `plain` is never used.
 - The token exchange sends `client_id`, `code`, `redirect_uri`, and
   `code_verifier` — no `client_secret` anywhere in this flow. Discord
   accepts auth method `none` for an authorization-code exchange with an
-  S256 verifier for any application; **refresh** with `none` is accepted
-  only for applications configured as public clients, so the Developer
-  Portal **Public Client** toggle is a rollout step. If it is off, refresh
-  fails closed and the admin signs in again — nothing breaks silently.
+  S256 verifier; because there is no refresh grant, the Developer
+  Portal **Public Client** toggle is not required for this flow
+  (leaving it as-is either way is fine).
+- The callback path is fixed by the contract:
+  `/api/muel/admin/auth/callback`, on an **https** origin. Plain-http
+  local dev cannot complete login; use an https preview/tunnel origin
+  registered in the portal, or pin `MUEL_ADMIN_ORIGIN` to production
+  (login then lands on production — the session cookie is host-only).
+- The callback requires `iss` to be present and exactly
+  `https://discord.com`; a missing or different issuer is rejected
+  before the transaction is consumed or the code exchanged. The granted
+  scope must be exactly `identify guilds` — extra scopes are rejected.
 - The existing Activity exchange (`/api/discord/token`, `identify` only)
   is untouched by this change.
-- `state` is verified with a constant-time compare, the pending
-  verifier/state live in a sealed 10-minute httpOnly cookie, and a
-  present `iss` parameter must equal `https://discord.com`.
-- Session: AES-256-GCM sealed httpOnly `SameSite=Lax` cookie holding the
-  access/refresh tokens and basic user identity, capped at 30 days.
-  Logout clears the cookie and best-effort revokes the token. Mutations
-  additionally require a same-origin `Origin` header.
+- Mutations additionally require a same-origin `Origin` header.
 
 ### Scopes: `identify guilds`, not `guilds.members.read`
 
@@ -46,45 +79,45 @@ Activity surface (`/weave`, `/game`). Flow:
 | `guilds.members.read` | **not** request | A member object carries role ids, not permissions, so it cannot decide admin status alone; deciding would still need the guild's role list. It widens consent for no decision value. |
 | `guilds.join`, `email`, `role_connections.write` | not request | Not needed; the last is also incompatible with PKCE. |
 
-The guild list is fetched **live on every admin request**, so a revoked
-role or a guild the user left stops passing the gate immediately. The
-session cookie alone never grants admin rights, and guilds the user
-merely belongs to are never returned to the browser.
+The guild list is fetched **live on every admin request** and checked
+through `authorizeWebGuild`, so a revoked role or a guild the user left
+stops passing the gate immediately. The session alone never grants
+admin rights, and guilds the user merely belongs to are never returned
+to the browser.
 
-### Admin identification and the bot token
+### Bot installation is required to open a guild (fail-closed)
 
-Primary gate: OAuth `guilds` permissions (above). Optional server-side
-re-check when `MUEL_DISCORD_BOT_TOKEN` is set:
+Opening a guild (detail read or settings write) requires all of:
 
-- bot presence per listed guild (`GET /guilds/{id}` for each guild the
-  user administers — listing every guild the bot has joined would
-  truncate at scale and misreport absence; an uncheckable guild reports
-  `botPresent: null`, never a guess),
-- the member's live role ids (`GET /guilds/{id}/members/{userId}`) and a
-  permission recomputation from `GET /guilds/{id}/roles`
-  (@everyone role id = guild id). If live roles say "not admin" — or the
-  bot confirms the user is no longer a member at all — the request is
-  denied even if the OAuth snapshot disagreed,
-- the channel list (`GET /guilds/{id}/channels`) — no user scope can
-  provide this, and channel-type designation needs it. If that one call
-  fails, channels are reported as unknown (`channelsKnown: false`), not
-  empty, and channel writes warn instead of being rejected.
+1. live OAuth admin permission for that guild,
+2. **verified bot installation** via the bot token
+   (`GET /guilds/{id}`), and
+3. live role recomputation (`GET /guilds/{id}/members/{userId}` +
+   `GET /guilds/{id}/roles`; @everyone role id = guild id) still
+   showing admin. A bot-confirmed non-member fails closed.
+
+If bot installation cannot be verified — `MUEL_DISCORD_BOT_TOKEN` not
+configured (503 `bot_not_configured`), bot absent from the guild (403
+`bot_absent`), or Discord unreachable (502 `bot_unavailable`) — guild
+reads and writes are refused. There is no pre-configuration saving and
+no unverified channel row: channel-scoped writes additionally require
+the guild's live channel list (`GET /guilds/{id}/channels`); if that
+list cannot be fetched, membership is unknown and the write (including
+resets) fails closed with 502 `channel_list_unavailable`, and a channel
+that belongs to another guild is rejected with 400
+`channel_not_in_guild`. The server-selection list still annotates
+`botPresent` per guild (`null` when uncheckable, never guessed) so the
+UI can show which guilds need the bot invited first.
 
 Trade-off, stated plainly: putting the bot token in the web app's env
 widens its blast radius (Vercel env + server code) compared with keeping
-it only on the bot host. That is why it is optional. Without it the
-dashboard still works: server selection and guild/user-layer settings
-are fully gated by OAuth, channel rows can be saved by channel id with a
-`channel_unverified` warning, and bot presence shows as unknown — never
-guessed. With it, channel writes are verified against the guild's real
-channel list. Either way the bot must re-validate `channel.guild_id`
-before acting on a stored channel row; configuration is not proof.
+it only on the bot host. It is nevertheless required for guild access,
+because without it neither installation, live roles, nor channel
+membership can be verified. The bot must still re-validate
+`channel.guild_id` before acting on a stored channel row; configuration
+is not proof.
 
-Settings may be saved for a guild the bot has not joined yet
-(pre-configuration); the API returns a `bot_absent` warning and the UI
-says the settings apply once the bot joins.
-
-### Three setting layers
+### Three setting layers and the guild ceiling
 
 Registry: `src/config/admin-modules.ts` (client-safe, no I/O). The API
 validates module, setting, scope, and value shape against it; clients
@@ -99,9 +132,17 @@ cannot invent keys. Storage: `muel_admin_settings`
 
 Each setting declares its own precedence: gating settings resolve
 channel → user → guild (a channel opt-out wins), preference settings
-resolve user → guild (personal choice wins). `value: null` deletes the
-row, resetting to the registry default. Reads return guild rows, all
-channel rows for the guild, and only the caller's own user rows.
+resolve user → guild (personal choice wins). Gating settings
+(`gating: true`, the boolean `enabled` module gates) additionally obey
+a **guild ceiling**: if the guild layer resolves to off (stored guild
+row, else the registry default), a channel or personal "on" cannot
+re-enable the module — narrower layers may only narrow a guild-enabled
+module. The stored narrower row is kept, so enabling the guild later
+applies it without re-entry. Non-gating settings keep plain precedence.
+
+`value: null` deletes the row, resetting to the registry default. Reads
+return guild rows, all channel rows for the guild, and only the
+caller's own user rows.
 
 Channel types (`commands`, `logs`, `announcements`, `notifications`,
 `tts`, `support`, `diary`) are stored as module `channels`, setting
@@ -114,10 +155,11 @@ keys is separate work. Sub-bots and studio surfaces are out of scope.
 
 ### Privacy hold
 
-Untouched. This dashboard stores operator configuration only — no
-community content, no memory, no statistics — and does not read or write
-any table behind the privacy hold. It must not be used to route around
-the hold.
+Untouched. This dashboard stores operator configuration, pending OAuth
+transactions (5 minutes), and short-lived admin sessions (30 minutes)
+only — no community content, no memory, no statistics — and does not
+read or write any table behind the privacy hold. It must not be used to
+route around the hold.
 
 ## Rollout checklist
 
@@ -127,14 +169,16 @@ Discord account. Nothing below records secret values — env vars are named
 only, and values must never be pasted into this doc, PRs, or chat.
 
 Current state of this branch: **[code]** routes, registry, migration SQL
-copy, and automated tests (`npm run typecheck`, `npm run lint`, which runs
-the privacy + admin suites). **[external]** Developer Portal, Vercel env,
-and the canonical migration are *not* done by merging this branch.
+copies, and automated tests (`npm run lint` runs eslint + canon guard +
+privacy + admin suites; `npm run build` + `npm run typecheck`).
+**[external]** Developer Portal redirect URI, Vercel env, and the
+canonical migrations are *not* done by merging this branch.
 **[verify]** No real-account login has been exercised yet.
 
-Order matters: portal + env first (login), migration second (saving),
-manual verification last. Each stage fails closed on its own, so a partial
-rollout shows a setup state instead of a broken dashboard.
+Order matters: portal + env + auth-store migration first (login),
+settings migration second (saving), manual verification last. Each stage
+fails closed on its own, so a partial rollout shows a setup state
+instead of a broken dashboard.
 
 ### 1. Discord Developer Portal — Muel application **[external]**
 
@@ -142,29 +186,25 @@ Use the same application the bot runs as (the one whose client id the
 `NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID` / `NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID`
 fallback already points at). Do not create a second app for the dashboard.
 
-- [ ] OAuth2 → enable **Public Client**. This is what lets the refresh
-      grant run with auth method `none` (no client secret). Without it,
-      first login still works and refresh fails closed into a re-login.
-- [ ] OAuth2 → Redirects: add the callback for **every origin that will
-      serve `/admin`**, byte-exact, no trailing slash:
-  - production: `https://muel-tree.vercel.app/api/admin/auth/callback`
+- [ ] OAuth2 → Redirects: add the callback for **every https origin that
+      will serve `/admin`**, byte-exact, no trailing slash:
+  - production: `https://muel-tree.vercel.app/api/muel/admin/auth/callback`
     (confirm this is still the production domain first — if a custom
     domain replaced it, register that origin instead, and keep
     `NEXT_PUBLIC_SITE_URL` / `MUEL_ADMIN_ORIGIN` in sync, see §2);
-  - local dev: `http://localhost:3000/api/admin/auth/callback`
-    (adjust the port if `next dev` runs elsewhere);
   - preview: only a *stable* preview domain can be registered. Ephemeral
     per-deployment preview URLs cannot each be added — either skip admin
     login on previews or pin `MUEL_ADMIN_ORIGIN` to production, knowing
     login then lands on production (the session cookie is host-only).
+  - Plain-http localhost cannot be used: the contract requires https.
+- [ ] Public Client: not required for this flow (no refresh grant).
+      Do not toggle it as part of this rollout either way without a
+      separate decision for the shared application.
 - [ ] Do **not** remove or edit the existing Activity redirect URIs, do
       not reset the client secret or bot token for this rollout, and do
       not change bot permissions/intents — the dashboard needs none of
       that. Scopes (`identify guilds`) are requested in the authorize
       URL, not configured in the portal.
-- [ ] **[verify]** After toggling Public Client, open the Weave Activity
-      once and confirm its existing login still works (regression check
-      for the shared application), then continue.
 
 ### 2. Vercel environment variables (names only) **[external]**
 
@@ -176,12 +216,12 @@ server-only vars also need a redeploy to reach running functions.
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_MUEL_DISCORD_CLIENT_ID` | yes* | public | Muel application client id (snowflake). *May be omitted only while the fallback below points at the same app. |
 | `NEXT_PUBLIC_WEAVE_DISCORD_CLIENT_ID` | existing | public | Fallback client id when the row above is unset/blank. |
-| `MUEL_ADMIN_SESSION_SECRET` | yes | **server-only** | 32+ random characters; seals the session cookie. Rotating it invalidates every admin session (fail-closed re-login). Never `NEXT_PUBLIC_`. |
-| `MUEL_ADMIN_ORIGIN` | optional | server-only | Pins the canonical origin the redirect URI is derived from. Bare `https://host` origin; a path is ignored, a scheme-less value fails closed as misconfiguration. |
-| `NEXT_PUBLIC_SITE_URL` | existing | public | Used as the pinned origin when `MUEL_ADMIN_ORIGIN` is unset — so in production the redirect URI is derived from this even if nobody sets the admin var. Keep it equal to the registered production origin. |
-| `MUEL_DISCORD_BOT_TOKEN` | optional | **server-only** | Enables bot presence, channel list, member/role re-check (trade-off above). Same token as the bot host; rotating it means updating both places. |
-| `NEXT_PUBLIC_SUPABASE_URL` | existing | public | Settings store. |
-| `SUPABASE_SERVICE_ROLE_KEY` | existing | **server-only** | Settings store access behind the route guard. |
+| `MUEL_ADMIN_SESSION_SECRET` | yes | **server-only** | 32+ random characters; seals auth-store payloads. Rotating it invalidates every pending transaction and admin session (fail-closed re-login). Never `NEXT_PUBLIC_`. |
+| `MUEL_ADMIN_ORIGIN` | optional | server-only | Pins the canonical https origin the redirect URI is derived from. Bare `https://host` origin; a path is ignored, an http or scheme-less value fails closed as misconfiguration. |
+| `NEXT_PUBLIC_SITE_URL` | existing | public | Used as the pinned origin when `MUEL_ADMIN_ORIGIN` is unset — so in production the redirect URI is derived from this even if nobody sets the admin var. Keep it equal to the registered production https origin. |
+| `MUEL_DISCORD_BOT_TOKEN` | **yes for guild access** | **server-only** | Bot installation, channel list, member/role verification. Without it login and server selection work but every guild read/write fails closed (`bot_not_configured`). Same token as the bot host; rotating it means updating both places. |
+| `NEXT_PUBLIC_SUPABASE_URL` | existing | public | Auth + settings stores. |
+| `SUPABASE_SERVICE_ROLE_KEY` | existing | **server-only** | Auth + settings store access behind the route guard. |
 
 - [ ] Production scope: required rows set; `MUEL_ADMIN_ORIGIN` either
       unset (relying on `NEXT_PUBLIC_SITE_URL`) or equal to the
@@ -190,35 +230,37 @@ server-only vars also need a redeploy to reach running functions.
       preview logins land on the pinned/production origin; leaving the
       admin vars unset makes `/admin` show its setup state on previews.
       Either is fine; an accidental mix is not.
-- [ ] Development scope / `.env.local`: same names, localhost origin
-      registered in §1. `.env.local.example` lists the names with empty
-      values.
 - [ ] **[verify]** Open `/admin` before logging in: with env complete it
       shows the Discord login button; with anything missing it lists the
       missing **names** and login returns 503. No value is ever rendered.
 
-### 3. `muel_admin_settings` migration **[external]**
+### 3. Migrations **[external]**
 
 - [ ] Do **not** run `supabase db push` from this repo — per
       `supabase/migrations/README.md` this folder is not the CLI migration
-      history. Copy `supabase/migrations/005_admin_settings.sql` into
-      muel-bot's `supabase/migrations/` under that repo's next migration
-      name/numbering and apply it through the canonical history.
+      history. Copy both SQL files into muel-bot's
+      `supabase/migrations/` under that repo's next migration
+      names/numbering and apply them through the canonical history:
+      `006_admin_auth_sessions.sql` (login) and
+      `005_admin_settings.sql` (saving). Neither is applied by merging
+      this branch, and this change does not apply them to production.
 - [ ] The SQL is idempotent (`if not exists`) and safe to re-run, but
       `create table if not exists` will not retrofit constraints onto a
-      pre-existing table — after applying, confirm in Supabase that the
-      table has: primary key `(guild_id, scope_type, scope_id,
-      module_key, setting_key)`, the scope/snowflake/key/value checks,
-      RLS enabled with **no** anon/authenticated policies, and the
-      `updated_at` trigger.
-- [ ] Before the migration: login and server selection work, guild detail
-      reports `settingsStore: "unavailable"`, saves return 503
-      `settings_store_unavailable`. After: detail reports `"ready"` and a
-      save/reset round-trip succeeds (see §4).
-- [ ] Rollback for this stage is dropping the table through the same
-      canonical history; that discards stored settings, so export rows
-      first if any were saved. The dashboard degrades to the
-      pre-migration setup state on its own.
+      pre-existing table — after applying, confirm in Supabase that:
+      auth tables are keyed by 64-char hex hashes with `payload` +
+      `expires_at`; settings has primary key `(guild_id, scope_type,
+      scope_id, module_key, setting_key)` and its checks; RLS is enabled
+      on all three tables with **no** anon/authenticated policies.
+- [ ] Before the auth migration: login returns 503
+      `auth_store_unavailable`. Before the settings migration: login and
+      server selection work, guild detail reports
+      `settingsStore: "unavailable"`, saves return 503
+      `settings_store_unavailable`. After both: a save/reset round-trip
+      succeeds (see §4).
+- [ ] Rollback for this stage is dropping the tables through the same
+      canonical history; dropping auth tables just forces re-login,
+      dropping settings discards stored configuration (export first if
+      any rows were saved).
 
 ### 4. Manual verification with a real Discord account **[verify]**
 
@@ -230,34 +272,31 @@ Not covered by automated tests (they mock Discord/Supabase):
 - [ ] Server list shows only guilds where the account is owner /
       ADMINISTRATOR / MANAGE_GUILD; a guild where it is a plain member
       never appears, and opening its id directly returns 403.
-- [ ] With `MUEL_DISCORD_BOT_TOKEN` set: bot-present guilds show the
-      channel list and role-verified state; a guild without the bot shows
-      the pre-configuration warning and still saves. Without the token:
-      manual channel-id entry works and saves carry the unverified
-      warning.
+- [ ] A guild without the bot shows as not manageable and cannot be
+      opened or saved; after inviting the bot it opens with the channel
+      list and role-verified state.
 - [ ] Save and reset ("기본값으로") at each layer — guild, channel
       (including a channel-type designation), user — and confirm the
-      resolved value/source line follows the per-setting precedence.
+      resolved value/source line follows precedence and the guild
+      ceiling (guild off + channel on resolves to off).
 - [ ] Demote/remove the account's admin role (or leave a test guild) and
       confirm the next request loses access without re-login.
-- [ ] Logout, then confirm `/api/admin/guilds` returns 401 and the
-      session cookie is gone.
-- [ ] Refresh: with Public Client on, let the access token expire (or
-      shorten it in a test deployment) and confirm the dashboard keeps
-      working; with Public Client off, confirm it falls back to a clean
-      re-login, not an error loop.
-- [ ] Privacy notice updated for the `guilds` scope and admin-settings
-      storage before public launch. Existing copy was deliberately not
-      rewritten by the skeleton change.
+- [ ] Wait past 30 minutes (or shorten in a test deployment) and confirm
+      the session ends and re-login is required — no silent refresh.
+- [ ] Logout, then confirm `/api/admin/guilds` returns 401, the session
+      cookie is gone, and replaying the old cookie value still returns
+      401 (server row deleted).
+- [ ] Privacy notice updated for the `guilds` scope and admin
+      session/settings storage before public launch. Existing copy was
+      deliberately not rewritten by the skeleton change.
 
 ### 5. Known limits to accept or revisit with real usage
 
 - The existing `/api/*` middleware rate limit (30 req/min/IP) also covers
-  `/api/admin/*`; each guild view/save re-checks Discord live, so heavy
-  clicking can hit it.
-- Parallel requests racing a token refresh can rotate the refresh token
-  under each other; the loser falls back to re-login. The UI fetches
-  sequentially, so this needs multiple tabs/devices to surface.
+  the admin routes; each guild view/save re-checks Discord live, so
+  heavy clicking can hit it.
+- Sessions are capped at 30 minutes with re-login; that is a deliberate
+  security decision, not a bug.
 - Storing a setting does not enable bot behavior; muel-bot consuming
   these keys (and re-validating `channel.guild_id` at use time) is
   separate work.
@@ -266,9 +305,9 @@ Not covered by automated tests (they mock Discord/Supabase):
 
 Remove `MUEL_ADMIN_SESSION_SECRET` (or the client id) from Vercel and
 redeploy: `/admin` returns to its setup state and auth routes 503, with
-no code change. Turning Public Client back off only breaks refresh.
-Full removal = revert the branch's routes; stored settings rows are inert
-configuration.
+no code change. Full removal = revert the branch's routes; stored
+settings rows are inert configuration and auth rows expire within
+30 minutes.
 
 ## Failure behavior
 
@@ -276,24 +315,27 @@ configuration.
 | --- | --- |
 | Env missing | `/admin` setup state; auth routes 503 `admin_not_configured` |
 | User denies consent | Redirect `/admin?error=denied` |
-| State mismatch / expired pending cookie | Redirect `error=invalid_state`; code never exchanged |
-| Granted scopes missing `guilds` | Redirect `error=missing_scope`; no session |
-| Session expired, refresh works | Transparent refresh, cookie rotated |
-| Session expired, refresh rejected (revoked / Public Client off) | 401 `login_required`, cookie cleared |
-| Session expired, Discord unreachable/5xx during refresh | 401 `login_required`, cookie **kept** so the next request retries |
+| `iss` missing or not `https://discord.com` | Redirect `error=invalid_issuer`; transaction not consumed, code never exchanged |
+| State mismatch / expired or replayed transaction | Redirect `error=exchange_failed`; code never exchanged twice |
+| Granted scopes not exactly `identify guilds` | Redirect `error=exchange_failed`; no session |
+| Auth store unavailable (migration missing / DB down) | Login 503 / redirect `error=auth_store_unavailable`; guild routes 503; no cookie-token fallback |
+| Session expired (30-min cap) or invalidated server-side | 401 `login_required`, cookie cleared; sign in again (no refresh) |
 | Not a guild admin (live check, incl. bot-confirmed non-member) | 403 `not_guild_admin`; guild not listed |
-| Bot token absent / bot absent | Dashboard works; `botPresent: null/false`, warnings on save |
-| Channel list fetch fails (bot otherwise verified) | Channels unknown, not empty; channel writes save with `channel_unverified` |
-| Channel id not in guild (bot verified, channels known) | 400 `channel_not_in_guild` |
-| Pinned origin malformed (scheme-less etc.) | Setup state naming the env vars; login 503 |
+| Bot token not configured | Guild read/write 503 `bot_not_configured` |
+| Bot absent from guild | Guild read/write 403 `bot_absent`; list annotates `botPresent: false` |
+| Bot check unavailable (Discord error) | Guild read/write 502 `bot_unavailable` |
+| Channel list fetch fails (bot otherwise verified) | Read shows channels unknown; channel writes 502 `channel_list_unavailable`, nothing stored |
+| Channel id not in guild (incl. another guild's channel) | 400 `channel_not_in_guild`, nothing stored |
+| Pinned origin malformed or http | Setup state naming the env vars; login 503 |
 | Cross-origin mutation | 403 `forbidden_origin` |
 | Settings table not migrated | Reads show setup state; writes 503 `settings_store_unavailable` |
 | Discord API down | 502 `discord_unavailable`; no partial admin grant |
 
 ## Regression analysis
 
-New routes only (`/admin`, `/api/admin/*`), one new config registry, one
-new table. No existing route, copy, Activity auth, or privacy-hold path
-is modified. The only shared-code touchpoints are read-only imports
-(`getServerSupabase`, `zod`). Rollback = remove the routes; stored
-settings rows are inert configuration.
+New routes only (`/admin`, `/api/admin/*`, `/api/muel/admin/auth/*`), one
+config registry, three new tables. No existing route, copy, Activity
+auth, or privacy-hold path is modified. The only shared-code touchpoints
+are read-only imports (`getServerSupabase`, `zod`, the web contract).
+Rollback = remove the routes; stored settings rows are inert
+configuration and auth rows expire on their own.

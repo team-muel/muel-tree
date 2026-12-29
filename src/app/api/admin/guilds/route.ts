@@ -18,7 +18,9 @@ export const dynamic = "force-dynamic";
 // ADMINISTRATOR, or MANAGE_GUILD. Guilds the user merely belongs to are
 // not returned, so the dashboard never renders other servers' names.
 // `botPresent` is null when no bot token is configured or Discord could
-// not be checked; it is never guessed.
+// not be checked; it is never guessed. This list only annotates bot
+// presence for selection — opening a guild goes through the route guard,
+// which fails closed unless bot installation is verified.
 export async function GET(req: NextRequest) {
   const config = getAdminConfig();
   if (!config) {
@@ -26,7 +28,10 @@ export async function GET(req: NextRequest) {
   }
   const resolved = await resolveSession(req, config);
   const finish = (res: ReturnType<typeof adminJson>) =>
-    applySessionCookie(res, req, config, resolved);
+    applySessionCookie(res, req, resolved);
+  if (resolved.storeUnavailable) {
+    return finish(adminJson({ error: "auth_store_unavailable" }, 503));
+  }
   if (!resolved.session) return finish(adminJson({ error: "login_required" }, 401));
 
   const guilds = await fetchUserGuilds(resolved.session.accessToken);

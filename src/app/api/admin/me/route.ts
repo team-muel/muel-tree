@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
       configured: true,
       missing: [],
       botTokenConfigured: config.botToken !== null,
+      sessionStoreUnavailable: resolved.storeUnavailable,
       user: user
         ? {
             id: user.id,
@@ -34,7 +35,6 @@ export async function GET(req: NextRequest) {
         : null,
     }),
     req,
-    config,
     resolved,
   );
 }

@@ -1,29 +1,43 @@
 // Server-only admin dashboard auth: Discord OAuth2 (PKCE S256, public
-// client) + encrypted httpOnly session cookie.
+// client) following the web-only contract in src/lib/muel-web-admin-contract.ts
+// (startWebOAuth / finishWebOAuth / authorizeWebGuild).
 //
-// Import this only from route handlers. The Discord access/refresh tokens
-// never reach browser JavaScript: they live inside an AES-256-GCM sealed
-// cookie and are only used server-side against discord.com.
+// Import this only from route handlers. The browser holds only opaque ids
+// in httpOnly cookies: a pending-transaction handle (5 minutes) during
+// login and a session id (absolute expiry min(30 minutes, expires_in))
+// afterwards. The PKCE verifier and the Discord access token live in the
+// server-owned store (src/lib/admin/auth-store.ts), never in a cookie,
+// and no refresh token is stored or used — expiry means signing in again.
 //
-// Scope decision: `identify guilds` only.
-// - `guilds` returns each guild's owner flag and the user's computed
-//   permission bitfield, which is exactly the admin gate a dashboard needs.
-// - `guilds.members.read` is deliberately NOT requested: a member object
-//   carries role ids but not permissions, so it cannot decide admin status
-//   on its own, and it would widen consent for no decision value. When a
-//   bot token is configured server-side, member/role re-checks use that
-//   instead (see botGuildCheck) with no extra user consent.
-// - No email, no guilds.join, no role_connections.write (the last is also
-//   incompatible with PKCE).
+// Scope decision: `identify guilds` only, and the granted scope must be
+// exactly that set. `guilds` returns each guild's owner flag and the
+// user's computed permission bitfield, which is exactly the admin gate a
+// dashboard needs. `guilds.members.read` is deliberately NOT requested:
+// a member object carries role ids but not permissions, so it cannot
+// decide admin status on its own, and it would widen consent for no
+// decision value. Member/role/channel re-checks use the bot token
+// server-side instead (see botGuildCheck), and a guild whose bot
+// installation cannot be verified is not readable or writable at all.
 
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  AdminAuthStoreUnavailable,
+  AdminUserProfile,
+  StoredSession,
+  createSupabaseAdminAuthStore,
+} from "@/lib/admin/auth-store";
+import { isOpaqueId } from "@/lib/admin/seal";
 
 export const ADMIN_SCOPES = ["identify", "guilds"] as const;
 export const SESSION_COOKIE = "muel_admin_session";
 export const PENDING_COOKIE = "muel_admin_oauth_pending";
-export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
-const PENDING_MAX_AGE_SECONDS = 10 * 60;
+/** Absolute session cap; the contract also caps at Discord expires_in. */
+export const SESSION_MAX_AGE_SECONDS = 30 * 60;
+export const PENDING_MAX_AGE_SECONDS = 5 * 60;
+/** Fixed by the web OAuth contract; register this exact path in the portal. */
+export const AUTH_CALLBACK_PATH = "/api/muel/admin/auth/callback";
+const AUTH_COOKIE_PATH = "/api/muel/admin/auth";
+const SESSION_COOKIE_PATH = "/api";
 const DISCORD_API = "https://discord.com/api/v10";
 
 export const PERMISSION_ADMINISTRATOR = BigInt(0x8);
@@ -36,10 +50,11 @@ export function isSnowflake(value: unknown): value is string {
 
 export type AdminConfig = {
   clientId: string;
+  /** Seals auth-store payloads; never sent to the browser. */
   sessionSecret: string;
-  /** Optional. Enables bot-presence, channel list, and member/role re-check. */
+  /** Bot token for installation/member/role/channel verification. */
   botToken: string | null;
-  /** Canonical origin for the OAuth redirect URI, when pinned by env. */
+  /** Canonical https origin for the OAuth redirect URI, when pinned by env. */
   pinnedOrigin: string | null;
 };
 
@@ -63,18 +78,19 @@ function configuredClientId(): string | undefined {
 
 /**
  * Pinned canonical origin: `MUEL_ADMIN_ORIGIN`, falling back to the
- * existing `NEXT_PUBLIC_SITE_URL`. Normalized to a bare http/https origin
- * (any path is dropped) because the OAuth redirect URI is derived from it
- * and must byte-match a Developer Portal entry. Returns "invalid" when a
- * value is set but unusable, so misconfiguration fails closed instead of
- * sending Discord a malformed redirect_uri.
+ * existing `NEXT_PUBLIC_SITE_URL`. Normalized to a bare https origin (any
+ * path is dropped) because the OAuth redirect URI is derived from it and
+ * must byte-match a Developer Portal entry. The web OAuth contract
+ * requires https, so an http value is "invalid" and fails closed instead
+ * of starting a login Discord would reject. Returns "invalid" when a
+ * value is set but unusable.
  */
 function configuredPinnedOrigin(): string | null | "invalid" {
   const raw = envValue("MUEL_ADMIN_ORIGIN") ?? envValue("NEXT_PUBLIC_SITE_URL");
   if (!raw) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return "invalid";
+    if (url.protocol !== "https:") return "invalid";
     return url.origin;
   } catch {
     return "invalid";
@@ -114,57 +130,10 @@ export function adminOrigin(req: NextRequest, config: AdminConfig): string {
 }
 
 export function redirectUri(req: NextRequest, config: AdminConfig): string {
-  return `${adminOrigin(req, config)}/api/admin/auth/callback`;
+  return `${adminOrigin(req, config)}${AUTH_CALLBACK_PATH}`;
 }
 
-// ── PKCE ────────────────────────────────────────────────────────────────────
-
-export function createPkcePair(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier, "ascii").digest("base64url");
-  return { verifier, challenge };
-}
-
-export function createState(): string {
-  return randomBytes(32).toString("base64url");
-}
-
-export function statesMatch(expected: string, actual: string): boolean {
-  const a = Buffer.from(expected);
-  const b = Buffer.from(actual);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-// ── Sealed cookies ──────────────────────────────────────────────────────────
-
-function sealKey(secret: string): Buffer {
-  return createHash("sha256").update(secret, "utf8").digest();
-}
-
-export function sealValue(secret: string, payload: unknown): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", sealKey(secret), iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(JSON.stringify(payload), "utf8"),
-    cipher.final(),
-  ]);
-  return [iv, cipher.getAuthTag(), ciphertext]
-    .map((part) => part.toString("base64url"))
-    .join(".");
-}
-
-export function unsealValue<T>(secret: string, sealed: string): T | null {
-  try {
-    const [iv, tag, ciphertext] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
-    if (!iv || !tag || !ciphertext) return null;
-    const decipher = createDecipheriv("aes-256-gcm", sealKey(secret), iv);
-    decipher.setAuthTag(tag);
-    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    return JSON.parse(plaintext.toString("utf8")) as T;
-  } catch {
-    return null;
-  }
-}
+// ── Opaque-id cookies ───────────────────────────────────────────────────────
 
 function cookieOptions(req: NextRequest, maxAge: number, path: string) {
   const pinned = configuredPinnedOrigin();
@@ -172,8 +141,7 @@ function cookieOptions(req: NextRequest, maxAge: number, path: string) {
     httpOnly: true,
     sameSite: "lax" as const,
     // Secure whenever the request is https, and also when the canonical
-    // origin is https (e.g. behind a proxy that presents http to Next):
-    // the sealed cookie carries OAuth tokens and must never ride http.
+    // origin is https (e.g. behind a proxy that presents http to Next).
     secure:
       req.nextUrl.protocol === "https:" ||
       (pinned !== null && pinned !== "invalid" && pinned.startsWith("https:")),
@@ -182,139 +150,144 @@ function cookieOptions(req: NextRequest, maxAge: number, path: string) {
   };
 }
 
-export type PendingOAuth = {
-  state: string;
-  verifier: string;
-  returnTo: string;
-  expiresAt: number;
-};
-
-export function setPendingCookie(res: NextResponse, req: NextRequest, config: AdminConfig, pending: PendingOAuth) {
-  res.cookies.set(PENDING_COOKIE, sealValue(config.sessionSecret, pending), cookieOptions(req, PENDING_MAX_AGE_SECONDS, "/api/admin/auth"));
+/** Cookie carries only the browser-bound transaction handle, never the verifier. */
+export function setPendingCookie(res: NextResponse, req: NextRequest, handle: string) {
+  res.cookies.set(PENDING_COOKIE, handle, cookieOptions(req, PENDING_MAX_AGE_SECONDS, AUTH_COOKIE_PATH));
 }
 
-export function readPendingCookie(req: NextRequest, config: AdminConfig): PendingOAuth | null {
+export function readPendingHandle(req: NextRequest): string | null {
   const raw = req.cookies.get(PENDING_COOKIE)?.value;
-  if (!raw) return null;
-  const pending = unsealValue<PendingOAuth>(config.sessionSecret, raw);
-  if (!pending || typeof pending.state !== "string" || typeof pending.verifier !== "string") return null;
-  if (pending.expiresAt < Date.now()) return null;
-  return pending;
+  return isOpaqueId(raw) ? raw : null;
 }
 
 export function clearPendingCookie(res: NextResponse, req: NextRequest) {
-  res.cookies.set(PENDING_COOKIE, "", cookieOptions(req, 0, "/api/admin/auth"));
+  res.cookies.set(PENDING_COOKIE, "", cookieOptions(req, 0, AUTH_COOKIE_PATH));
 }
 
-export type AdminUser = {
-  id: string;
-  username: string;
-  globalName: string | null;
-  avatar: string | null;
-};
+export type AdminUser = AdminUserProfile;
+export type AdminSession = StoredSession;
 
-export type AdminSession = {
-  v: 1;
-  accessToken: string;
-  refreshToken: string | null;
-  /** Access-token expiry, epoch ms. */
-  expiresAt: number;
-  scope: string;
-  user: AdminUser;
-};
-
-export function setSessionCookie(res: NextResponse, req: NextRequest, config: AdminConfig, session: AdminSession) {
-  const remaining = Math.floor((session.expiresAt - Date.now()) / 1000);
-  const maxAge = session.refreshToken
-    ? SESSION_MAX_AGE_SECONDS
-    : Math.max(0, Math.min(SESSION_MAX_AGE_SECONDS, remaining));
-  res.cookies.set(SESSION_COOKIE, sealValue(config.sessionSecret, session), cookieOptions(req, maxAge, "/api/admin"));
+/** Cookie carries only the opaque session id; tokens stay in the server store. */
+export function setSessionCookie(
+  res: NextResponse,
+  req: NextRequest,
+  sessionId: string,
+  expiresAt: number,
+) {
+  const remaining = Math.floor((expiresAt - Date.now()) / 1000);
+  const maxAge = Math.max(0, Math.min(SESSION_MAX_AGE_SECONDS, remaining));
+  res.cookies.set(SESSION_COOKIE, sessionId, cookieOptions(req, maxAge, SESSION_COOKIE_PATH));
 }
 
 export function clearSessionCookie(res: NextResponse, req: NextRequest) {
-  res.cookies.set(SESSION_COOKIE, "", cookieOptions(req, 0, "/api/admin"));
+  res.cookies.set(SESSION_COOKIE, "", cookieOptions(req, 0, SESSION_COOKIE_PATH));
 }
 
-function readSessionCookie(req: NextRequest, config: AdminConfig): AdminSession | null {
+export function readSessionId(req: NextRequest): string | null {
   const raw = req.cookies.get(SESSION_COOKIE)?.value;
-  if (!raw) return null;
-  const session = unsealValue<AdminSession>(config.sessionSecret, raw);
-  if (
-    !session || session.v !== 1 ||
-    typeof session.accessToken !== "string" ||
-    typeof session.expiresAt !== "number" ||
-    !isSnowflake(session.user?.id)
-  ) {
-    return null;
-  }
-  return session;
+  return isOpaqueId(raw) ? raw : null;
 }
 
-// ── Discord OAuth token endpoint (public client: no client_secret) ─────────
-
-type TokenResponse = {
-  access_token: string;
-  refresh_token?: string;
-  expires_in: number;
-  scope: string;
-  token_type: string;
+export type ResolvedSession = {
+  session: AdminSession | null;
+  /** "clear" when the cookie names no live server session and must be dropped. */
+  cookie: "clear" | null;
+  /** True when the shared store could not be reached; fail closed, keep the cookie. */
+  storeUnavailable: boolean;
 };
 
-type TokenResult =
-  | { ok: true; token: TokenResponse }
-  | { ok: false; kind: "invalid" | "transient" };
-
-async function tokenRequest(body: URLSearchParams): Promise<TokenResult> {
-  try {
-    const res = await fetch(`${DISCORD_API}/oauth2/token`, {
-      method: "POST",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-    if (!res.ok) {
-      // 400/401 (invalid_grant, invalid_client, …) will never succeed on
-      // retry; 429/5xx and network failures may. Callers treat them
-      // differently so a Discord outage does not destroy sessions.
-      return { ok: false, kind: res.status === 400 || res.status === 401 ? "invalid" : "transient" };
-    }
-    const data = (await res.json()) as Partial<TokenResponse>;
-    if (typeof data.access_token !== "string" || typeof data.expires_in !== "number") {
-      return { ok: false, kind: "transient" };
-    }
-    return { ok: true, token: data as TokenResponse };
-  } catch {
-    return { ok: false, kind: "transient" };
-  }
-}
-
-export async function exchangeCode(
+/**
+ * Resolve the opaque session cookie against the server store. There is
+ * no refresh path: an expired or invalidated session is gone and the
+ * admin signs in again.
+ */
+export async function resolveSession(
+  req: NextRequest,
   config: AdminConfig,
-  code: string,
-  verifier: string,
-  uri: string,
-): Promise<TokenResponse | null> {
-  const result = await tokenRequest(new URLSearchParams({
-    client_id: config.clientId,
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: uri,
-    code_verifier: verifier,
-  }));
-  return result.ok ? result.token : null;
+): Promise<ResolvedSession> {
+  const raw = req.cookies.get(SESSION_COOKIE)?.value;
+  if (!raw) return { session: null, cookie: null, storeUnavailable: false };
+  const sessionId = readSessionId(req);
+  if (!sessionId) return { session: null, cookie: "clear", storeUnavailable: false };
+
+  const store = createSupabaseAdminAuthStore(config.sessionSecret);
+  let session: AdminSession | null;
+  try {
+    session = await store.getSession(sessionId);
+  } catch (error) {
+    if (error instanceof AdminAuthStoreUnavailable) {
+      return { session: null, cookie: null, storeUnavailable: true };
+    }
+    throw error;
+  }
+  if (
+    !session ||
+    !isSnowflake(session.actorId) ||
+    typeof session.accessToken !== "string" ||
+    !session.accessToken ||
+    typeof session.expiresAt !== "number" ||
+    session.user?.id !== session.actorId
+  ) {
+    return { session: null, cookie: "clear", storeUnavailable: false };
+  }
+  if (session.expiresAt <= Date.now()) {
+    // Absolute expiry reached. Remove the row so it cannot be revived.
+    await store.deleteSession(sessionId).catch(() => undefined);
+    return { session: null, cookie: "clear", storeUnavailable: false };
+  }
+  return { session, cookie: null, storeUnavailable: false };
 }
 
-function refreshSession(config: AdminConfig, session: AdminSession): Promise<TokenResult> {
-  if (!session.refreshToken) return Promise.resolve({ ok: false, kind: "invalid" });
-  // Refresh with auth method `none` is accepted only for applications
-  // configured as public clients — that portal toggle is a rollout step.
-  // If it is off, Discord rejects the grant and the admin signs in again.
-  return tokenRequest(new URLSearchParams({
-    client_id: config.clientId,
-    grant_type: "refresh_token",
-    refresh_token: session.refreshToken,
-  }));
+export function applySessionCookie(
+  res: NextResponse,
+  req: NextRequest,
+  resolved: ResolvedSession,
+) {
+  if (resolved.cookie === "clear") clearSessionCookie(res, req);
+  return res;
+}
+
+// ── Discord OAuth endpoints (public client: no client_secret) ──────────────
+
+/**
+ * Raw token-endpoint exchange for finishWebOAuth, which validates the
+ * response shape, exact scope set, and expiry cap. The form is built by
+ * the contract (client_id, grant_type, code, code_verifier,
+ * redirect_uri). Any refresh_token in the response is discarded by the
+ * contract and never stored.
+ */
+export async function exchangeTokenForm(form: URLSearchParams): Promise<unknown> {
+  const res = await fetch(`${DISCORD_API}/oauth2/token`, {
+    method: "POST",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form,
+  });
+  if (!res.ok) throw new Error("discord token exchange failed");
+  return res.json();
+}
+
+export async function fetchCurrentUserRaw(accessToken: string): Promise<unknown> {
+  const res = await fetch(`${DISCORD_API}/users/@me`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) throw new Error("discord identity fetch failed");
+  return res.json();
+}
+
+export function parseAdminUser(data: unknown): AdminUser | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  if (!isSnowflake(record.id)) return null;
+  return {
+    id: record.id,
+    username: typeof record.username === "string" ? record.username : "",
+    globalName: typeof record.global_name === "string" ? record.global_name : null,
+    avatar: typeof record.avatar === "string" ? record.avatar : null,
+  };
 }
 
 export async function revokeToken(config: AdminConfig, token: string): Promise<void> {
@@ -327,56 +300,8 @@ export async function revokeToken(config: AdminConfig, token: string): Promise<v
       body: new URLSearchParams({ client_id: config.clientId, token }),
     });
   } catch {
-    // Best effort: the sealed cookie is cleared either way.
+    // Best effort: the server session row is deleted either way.
   }
-}
-
-/**
- * Resolve the session, refreshing the access token when it is expired or
- * about to expire. When `refreshed`/`expired` is set the caller must apply
- * the cookie change to its response via applySessionCookie().
- */
-export async function resolveSession(
-  req: NextRequest,
-  config: AdminConfig,
-): Promise<{ session: AdminSession | null; cookie: "set" | "clear" | null }> {
-  const session = readSessionCookie(req, config);
-  if (!session) return { session: null, cookie: null };
-  if (session.expiresAt > Date.now() + 60_000) return { session, cookie: null };
-
-  const refreshed = await refreshSession(config, session);
-  if (!refreshed.ok) {
-    if (refreshed.kind === "transient") {
-      // Discord unreachable/5xx: keep the sealed cookie so the next
-      // request can retry the refresh. A still-valid access token keeps
-      // working; an expired one reports login_required without
-      // destroying the session.
-      return session.expiresAt > Date.now()
-        ? { session, cookie: null }
-        : { session: null, cookie: null };
-    }
-    return { session: null, cookie: "clear" };
-  }
-  const token = refreshed.token;
-  const next: AdminSession = {
-    ...session,
-    accessToken: token.access_token,
-    refreshToken: token.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + token.expires_in * 1000,
-    scope: token.scope ?? session.scope,
-  };
-  return { session: next, cookie: "set" };
-}
-
-export function applySessionCookie(
-  res: NextResponse,
-  req: NextRequest,
-  config: AdminConfig,
-  resolved: { session: AdminSession | null; cookie: "set" | "clear" | null },
-) {
-  if (resolved.cookie === "set" && resolved.session) setSessionCookie(res, req, config, resolved.session);
-  if (resolved.cookie === "clear") clearSessionCookie(res, req);
-  return res;
 }
 
 // ── Discord API reads ───────────────────────────────────────────────────────
@@ -393,20 +318,6 @@ async function discordGet<T>(authorization: string, path: string): Promise<{ ok:
   } catch {
     return { ok: false, status: 0 };
   }
-}
-
-export async function fetchCurrentUser(accessToken: string): Promise<AdminUser | null> {
-  const res = await discordGet<{ id?: unknown; username?: unknown; global_name?: unknown; avatar?: unknown }>(
-    `Bearer ${accessToken}`,
-    "/users/@me",
-  );
-  if (!res.ok || !isSnowflake(res.data.id)) return null;
-  return {
-    id: res.data.id,
-    username: typeof res.data.username === "string" ? res.data.username : "",
-    globalName: typeof res.data.global_name === "string" ? res.data.global_name : null,
-    avatar: typeof res.data.avatar === "string" ? res.data.avatar : null,
-  };
 }
 
 export type PartialGuild = {
@@ -465,7 +376,9 @@ export function fetchUserGuilds(accessToken: string) {
  * Listing every guild the bot has joined (`/users/@me/guilds` as the bot)
  * silently truncates once the bot passes the page cap and would report
  * `botPresent: false` for guilds it is really in. `null` means Discord
- * could not be checked — presence is never guessed.
+ * could not be checked — presence is never guessed. This only annotates
+ * the selection list; opening a guild requires the verified bot check in
+ * the route guard and fails closed otherwise.
  */
 export async function fetchBotPresence(
   botToken: string,
@@ -535,18 +448,19 @@ export type BotGuildCheck =
       channels: GuildChannel[];
       /**
        * False when the channel list could not be fetched: `channels` is
-       * then unknown, not empty, and channel writes must warn as
-       * unverified instead of being rejected as not-in-guild.
+       * then unknown, not empty. Channel-scoped writes fail closed in
+       * that state; they are never saved as unverified.
        */
       channelsKnown: boolean;
     };
 
 /**
- * Optional server-side re-check with the bot token. The OAuth `guilds`
- * permission bitfield stays the primary gate; this adds bot presence, the
- * member's role ids, a permission recomputation from live roles, and the
- * channel list (which no user scope can provide). The bot token must stay
- * server-only — it is never sent to the browser.
+ * Server-side verification with the bot token: bot installation in the
+ * guild, the member's live role ids, a permission recomputation from
+ * live roles, and the channel list (which no user scope can provide).
+ * Anything other than "verified" fails closed in the route guard — the
+ * OAuth permission snapshot alone never opens a guild. The bot token
+ * must stay server-only; it is never sent to the browser.
  */
 export async function botGuildCheck(
   config: AdminConfig,
@@ -608,7 +522,8 @@ export async function botGuildCheck(
       try {
         rolePermissions.set(role.id, BigInt(role.permissions));
       } catch {
-        // Skip malformed role rows; the OAuth gate still applies.
+        // Skip malformed role rows; the guard still requires verified bot
+        // state and a computed admin result from the remaining roles.
       }
     }
   }
