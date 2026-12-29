@@ -345,7 +345,7 @@ export type PartialGuild = {
  * silently shortened one.
  */
 function parseGuildPage(data: unknown, seen: Set<string>): PartialGuild[] | null {
-  if (!Array.isArray(data)) return null;
+  if (!Array.isArray(data) || data.length > 200) return null;
   const guilds: PartialGuild[] = [];
   for (const entry of data) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
@@ -355,7 +355,8 @@ function parseGuildPage(data: unknown, seen: Set<string>): PartialGuild[] | null
       typeof record.name !== "string" ||
       typeof record.owner !== "boolean" ||
       typeof record.permissions !== "string" ||
-      !/^\d+$/.test(record.permissions) ||
+      !/^\d{1,20}$(?![\s\S])/.test(record.permissions) ||
+      BigInt(record.permissions) > (BigInt(1) << BigInt(64)) - BigInt(1) ||
       (record.icon !== null && record.icon !== undefined && typeof record.icon !== "string")
     ) {
       return null;
@@ -388,6 +389,10 @@ async function fetchAllGuilds(authorization: string): Promise<PartialGuild[] | n
     if (!res.ok) return null;
     const parsed = parseGuildPage(res.data, seen);
     if (!parsed) return null;
+    // A later page must contain only IDs strictly after the requested
+    // snowflake. Unique-but-backward IDs are still inconsistent evidence.
+    const cursor = after === null ? null : BigInt(after);
+    if (cursor !== null && parsed.some((guild) => BigInt(guild.id) <= cursor)) return null;
     all.push(...parsed);
     if (parsed.length < 200) return all;
     after = parsed[parsed.length - 1].id;

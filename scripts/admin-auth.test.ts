@@ -452,6 +452,26 @@ test("guild list fails closed on an incomplete or malformed page", async t => {
   assert.equal(await fetchUserGuilds("test-access-token"), null);
 });
 
+test("guild enumeration rejects backward IDs, oversize pages, and invalid bitfields", async t => {
+  const { fetchUserGuilds } = await import("../src/lib/admin/session");
+  const start = BigInt("100000000000000000");
+  const row = (id: bigint, permissions = "0") => ({ id: id.toString(), name: "fixture", owner: true, permissions, icon: null });
+  const full = Array.from({ length: 200 }, (_, i) => row(start + BigInt(2000 + i)));
+  let handler: (call: number) => Response;
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => handler(++calls));
+  handler = call => Response.json(call === 1 ? full : [row(start)]);
+  assert.equal(await fetchUserGuilds("test-access-token"), null);
+  calls = 0;
+  handler = () => Response.json(Array.from({ length: 201 }, (_, i) => row(start + BigInt(i))));
+  assert.equal(await fetchUserGuilds("test-access-token"), null);
+  calls = 0;
+  for (const bits of ["18446744073709551616", "1".repeat(21), "0\n"]) {
+    handler = () => Response.json([row(start, bits)]);
+    assert.equal(await fetchUserGuilds("test-access-token"), null);
+  }
+});
+
 test("bot presence is per-guild and unknown stays unknown", async t => {
   const { fetchBotPresence } = await import("../src/lib/admin/session");
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
