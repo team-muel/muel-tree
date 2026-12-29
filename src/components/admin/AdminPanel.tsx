@@ -175,7 +175,15 @@ export function AdminPanel() {
   );
 
   const logout = useCallback(async () => {
-    await fetchJson("/api/muel/admin/auth/logout", { method: "POST" });
+    const { status: code } = await fetchJson("/api/muel/admin/auth/logout", { method: "POST" });
+    if (code !== 200) {
+      // The server could not confirm revocation/deletion, so the
+      // session may still be valid. Stay signed in and let the user
+      // retry instead of showing a completed logout.
+      setStatus("로그아웃을 완료하지 못했어요. 세션이 아직 남아 있을 수 있으니 다시 시도해 주세요.");
+      return;
+    }
+    setStatus(null);
     setDetail(null);
     setGuilds(null);
     setMe((prev) => (prev ? { ...prev, user: null } : prev));

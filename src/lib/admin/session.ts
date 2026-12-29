@@ -290,17 +290,23 @@ export function parseAdminUser(data: unknown): AdminUser | null {
   };
 }
 
-export async function revokeToken(config: AdminConfig, token: string): Promise<void> {
+/**
+ * Revoke the Discord access token. Returns false when Discord did not
+ * confirm the revocation, so logout can fail retryably instead of
+ * reporting success while the token may still be live.
+ */
+export async function revokeToken(config: AdminConfig, token: string): Promise<boolean> {
   try {
-    await fetch(`${DISCORD_API}/oauth2/token/revoke`, {
+    const res = await fetch(`${DISCORD_API}/oauth2/token/revoke`, {
       method: "POST",
       cache: "no-store",
       signal: AbortSignal.timeout(5000),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: config.clientId, token }),
     });
+    return res.ok;
   } catch {
-    // Best effort: the server session row is deleted either way.
+    return false;
   }
 }
 
@@ -329,17 +335,39 @@ export type PartialGuild = {
   permissions: string;
 };
 
-function parseGuilds(data: unknown): PartialGuild[] {
-  if (!Array.isArray(data)) return [];
+/**
+ * Validate one raw guilds page before any display normalization. The
+ * authorization fields (`id`, `owner`, `permissions`) must be present
+ * and well-typed in the raw payload: an `owner: true` row with missing
+ * or non-string permissions must not be normalized into an admin grant,
+ * and a malformed `name` must not hide a duplicate id. Any malformed
+ * or duplicate entry makes the whole list unavailable (null), never a
+ * silently shortened one.
+ */
+function parseGuildPage(data: unknown, seen: Set<string>): PartialGuild[] | null {
+  if (!Array.isArray(data)) return null;
   const guilds: PartialGuild[] = [];
-  for (const entry of data as Record<string, unknown>[]) {
-    if (!isSnowflake(entry.id) || typeof entry.name !== "string") continue;
+  for (const entry of data) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const record = entry as Record<string, unknown>;
+    if (
+      !isSnowflake(record.id) ||
+      typeof record.name !== "string" ||
+      typeof record.owner !== "boolean" ||
+      typeof record.permissions !== "string" ||
+      !/^\d+$/.test(record.permissions) ||
+      (record.icon !== null && record.icon !== undefined && typeof record.icon !== "string")
+    ) {
+      return null;
+    }
+    if (seen.has(record.id)) return null;
+    seen.add(record.id);
     guilds.push({
-      id: entry.id,
-      name: entry.name,
-      icon: typeof entry.icon === "string" ? entry.icon : null,
-      owner: entry.owner === true,
-      permissions: typeof entry.permissions === "string" ? entry.permissions : "0",
+      id: record.id,
+      name: record.name,
+      icon: typeof record.icon === "string" ? record.icon : null,
+      owner: record.owner,
+      permissions: record.permissions,
     });
   }
   return guilds;
@@ -347,24 +375,24 @@ function parseGuilds(data: unknown): PartialGuild[] {
 
 async function fetchAllGuilds(authorization: string): Promise<PartialGuild[] | null> {
   const all: PartialGuild[] = [];
+  const seen = new Set<string>();
   let after: string | null = null;
   // A user account joins at most ~200 guilds; 5 pages is generous headroom.
+  // Every page must succeed and validate: a partial list is unavailable,
+  // not a shorter list, because authorization is decided from it. A full
+  // fifth page means completeness cannot be confirmed within the cap.
   for (let page = 0; page < 5; page++) {
     const query = new URLSearchParams({ limit: "200" });
     if (after) query.set("after", after);
     const res = await discordGet<unknown>(authorization, `/users/@me/guilds?${query}`);
-    if (!res.ok) return page === 0 ? null : all;
-    if (!Array.isArray(res.data)) return page === 0 ? null : all;
-    // Paginate on the raw page, not the parsed batch: entries dropped by
-    // parseGuilds must not look like a short final page or shift `after`.
-    const raw = res.data as Record<string, unknown>[];
-    all.push(...parseGuilds(raw));
-    if (raw.length < 200) break;
-    const lastId = raw[raw.length - 1]?.id;
-    if (!isSnowflake(lastId)) break;
-    after = lastId;
+    if (!res.ok) return null;
+    const parsed = parseGuildPage(res.data, seen);
+    if (!parsed) return null;
+    all.push(...parsed);
+    if (parsed.length < 200) return all;
+    after = parsed[parsed.length - 1].id;
   }
-  return all;
+  return null;
 }
 
 export function fetchUserGuilds(accessToken: string) {

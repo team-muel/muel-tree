@@ -32,6 +32,7 @@ class FakeDb {
   settingsWrites: Row[] = [];
   settingsDeletes = 0;
   settingsReads = 0;
+  failSessionDelete = false;
 
   rows(table: string): Row[] {
     let rows = this.tables.get(table);
@@ -113,6 +114,9 @@ class FakeDb {
     }
 
     if (req.method === "DELETE") {
+      if (table === "muel_admin_sessions" && this.failSessionDelete) {
+        return new Response(null, { status: 503 });
+      }
       const kept: Row[] = [];
       const removed: Row[] = [];
       for (const row of rows) {
@@ -369,12 +373,12 @@ test("config treats blank env as unset and validates client id / https pinned or
   assert.equal(safeReturnTo(null), "/admin");
 });
 
-test("guild pagination follows the raw page, not the parsed batch", async t => {
+test("guild pagination follows the raw page cursor across pages", async t => {
   const { fetchUserGuilds } = await import("../src/lib/admin/session");
   const base = BigInt("100000000000000000");
   const pageOne = Array.from({ length: 200 }, (_, i) => ({
     id: (base + BigInt(i)).toString(),
-    name: i === 57 ? 42 : `Guild ${i}`,
+    name: `Guild ${i}`,
     icon: null,
     owner: false,
     permissions: "0",
@@ -388,8 +392,64 @@ test("guild pagination follows the raw page, not the parsed batch", async t => {
       : Response.json([{ id: ADMIN_GUILD, name: "Last", icon: null, owner: true, permissions: "0" }]);
   });
   const guilds = await fetchUserGuilds("test-access-token");
-  assert.equal(guilds?.length, 200);
+  assert.equal(guilds?.length, 201);
   assert.equal(afters[1], (base + BigInt(199)).toString());
+});
+
+test("guild list fails closed on an incomplete or malformed page", async t => {
+  const { fetchUserGuilds } = await import("../src/lib/admin/session");
+  const base = BigInt("100000000000000000");
+  const fullPage = Array.from({ length: 200 }, (_, i) => ({
+    id: (base + BigInt(i)).toString(),
+    name: `Guild ${i}`,
+    icon: null,
+    owner: i === 0,
+    permissions: "0",
+  }));
+  let handler: (call: number) => Response = () => new Response(null, { status: 503 });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => handler(++calls));
+
+  // Second page unavailable: the first page's owner guild must not be
+  // authorized from a partial list.
+  handler = (call) =>
+    call === 1 ? Response.json(fullPage) : new Response(null, { status: 503 });
+  calls = 0;
+  assert.equal(await fetchUserGuilds("test-access-token"), null);
+
+  // Raw authorization fields are validated before normalization.
+  const malformed: unknown[][] = [
+    // owner with permissions missing / non-string / non-numeric
+    [{ id: ADMIN_GUILD, name: "g", icon: null, owner: true }],
+    [{ id: ADMIN_GUILD, name: "g", icon: null, owner: true, permissions: 32 }],
+    [{ id: ADMIN_GUILD, name: "g", icon: null, owner: true, permissions: "admin" }],
+    // owner not a boolean
+    [{ id: ADMIN_GUILD, name: "g", icon: null, owner: "true", permissions: "0" }],
+    // duplicate id, including one a malformed name would have hidden
+    [
+      { id: ADMIN_GUILD, name: "g", icon: null, owner: false, permissions: "32" },
+      { id: ADMIN_GUILD, name: "h", icon: null, owner: false, permissions: "0" },
+    ],
+    [
+      { id: ADMIN_GUILD, name: "g", icon: null, owner: false, permissions: "32" },
+      { id: ADMIN_GUILD, name: 42, icon: null, owner: true, permissions: "0" },
+    ],
+  ];
+  for (const page of malformed) {
+    handler = () => Response.json(page);
+    calls = 0;
+    assert.equal(await fetchUserGuilds("test-access-token"), null);
+  }
+
+  // Duplicate id across pages.
+  handler = (call) =>
+    call === 1
+      ? Response.json(fullPage)
+      : Response.json([
+          { id: fullPage[0].id, name: "again", icon: null, owner: true, permissions: "0" },
+        ]);
+  calls = 0;
+  assert.equal(await fetchUserGuilds("test-access-token"), null);
 });
 
 test("bot presence is per-guild and unknown stays unknown", async t => {
@@ -637,6 +697,54 @@ test("session: absolute expiry, no refresh, independent server-side invalidation
   assert.equal(res.status, 200);
   assert.match(res.headers.get("set-cookie") ?? "", /muel_admin_session=;/);
   assert.equal((await resolveSession(req(again.cookie), config)).session, null);
+  assert.equal(db.rows("muel_admin_sessions").length, 0);
+});
+
+test("logout failure is retryable and keeps the session until confirmed", async t => {
+  const db = new FakeDb();
+  let revokeStatus = 503;
+  installFetch(t, db, (url) => {
+    if (url.pathname.endsWith("/oauth2/token/revoke")) {
+      return new Response(null, { status: revokeStatus });
+    }
+    throw new Error(`unexpected discord fetch ${url.pathname}`);
+  });
+  const { getAdminConfig, resolveSession } = await import("../src/lib/admin/session");
+  const config = getAdminConfig()!;
+  const req = (cookie: string) =>
+    new NextRequest("https://app.invalid/api/admin/me", { headers: { cookie } });
+  const { POST: logout } = await import("../src/app/api/muel/admin/auth/logout/route");
+  const attempt = (cookie: string) =>
+    logout(new NextRequest("https://app.invalid/api/muel/admin/auth/logout", {
+      method: "POST",
+      headers: { cookie, origin: "https://app.invalid" },
+    }));
+
+  // Revoke unconfirmed: 503, cookie not cleared, session row kept.
+  const first = await sessionCookie();
+  let res = await attempt(first.cookie);
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).retryable, true);
+  assert.doesNotMatch(res.headers.get("set-cookie") ?? "", /muel_admin_session=;/);
+  assert.equal((await resolveSession(req(first.cookie), config)).session?.actorId, USER_ID);
+
+  // Retry once Discord confirms: logout completes and the row is gone.
+  revokeStatus = 200;
+  res = await attempt(first.cookie);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("set-cookie") ?? "", /muel_admin_session=;/);
+  assert.equal((await resolveSession(req(first.cookie), config)).session, null);
+
+  // Session deletion unconfirmed: same retryable contract.
+  const second = await sessionCookie();
+  db.failSessionDelete = true;
+  res = await attempt(second.cookie);
+  assert.equal(res.status, 503);
+  assert.doesNotMatch(res.headers.get("set-cookie") ?? "", /muel_admin_session=;/);
+  assert.equal(db.rows("muel_admin_sessions").length, 1);
+  db.failSessionDelete = false;
+  res = await attempt(second.cookie);
+  assert.equal(res.status, 200);
   assert.equal(db.rows("muel_admin_sessions").length, 0);
 });
 
