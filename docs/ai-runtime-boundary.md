@@ -33,10 +33,15 @@ and model fallback.
 
 ## Weave Memory Surface
 
-Weave is now positioned as the Muel memory correction surface. The route should
-prioritize reading Muel's memory view, collecting correct/wrong feedback, and
-letting users teach Muel facts directly. Legacy dream rows remain part of the
-graph, but the product should not be described as mainly a dream diary.
+See [Personal records during the privacy hold](supabase-data-flow.md). While
+the privacy hold is active, `/api/weave/server`, `/api/weave/feedback`, and
+`/api/service-events` remain paused before authentication, profile creation, or
+database calls. Legacy automatic memory arrays stay empty, and global
+statistics or inferred records remain paused until guild membership checks,
+processing consent, approved retention, and tested deletion are in place.
+Personal direct notes (`/api/weave/memo`) require owner-scoped Discord identity
+and explicit account save confirmation; legacy dream rows remain readable only
+for the linked owner.
 
 ## Legacy Dream Extraction Migration Target
 

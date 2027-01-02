@@ -41,6 +41,7 @@ class FakeDb {
   settingsDeletes = 0;
   settingsReads = 0;
   failSessionDelete = false;
+  failAnnouncementSkip = false;
   failTables = new Set<string>();
   nextId = 1;
 
@@ -101,6 +102,31 @@ class FakeDb {
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const table = url.pathname.split("/").pop()!;
+    if (table === "muel_edit_announcement") {
+      const args = await req.json();
+      const rows = this.rows("muel_announcements");
+      const row = rows.find(r => r.guild_id === args.p_guild_id && r.id === args.p_id && r.updated_at === args.p_expected_updated_at);
+      if (!row) return Response.json("conflict");
+      const runs = this.rows("muel_scheduled_runs");
+      const related = runs.filter(r => r.kind === "announcement" && r.ref_id === String(row.id));
+      if (related.some(r => r.status === "pending")) return Response.json("conflict");
+      // Model the all-or-nothing RPC boundary. The Bot migration tests verify real SQL rollback.
+      if (args.p_skip_date && this.failAnnouncementSkip)
+        return Response.json({ code: "XX000", message: "db-detail" }, { status: 500 });
+      if (args.p_values === null) rows.splice(rows.indexOf(row), 1);
+      else {
+        if (args.p_skip_date) {
+          const existing = related.filter(r => r.occurrence_key === args.p_skip_date || String(r.occurrence_key).startsWith(args.p_skip_date + "T"));
+          if (!existing.length) runs.push({
+            kind: "announcement", ref_id: String(row.id), guild_id: row.guild_id, channel_id: row.channel_id,
+            occurrence_key: args.p_skip_date, status: "failed", attempts: 1,
+          });
+          for (const run of existing) if (run.status === "released") run.attempts = 3;
+        }
+        Object.assign(row, args.p_values, { updated_at: new Date(Math.max(Date.now(), Date.parse(String(row.updated_at)) + 1)).toISOString() });
+      }
+      return Response.json("ok");
+    }
     if (url.pathname.includes("/rpc/")) return Response.json(this.rpc(table, await req.json()));
     if (this.failTables.has(table)) return Response.json({ code: "XX000", message: "db-detail" }, { status: 500 });
     const rows = this.rows(table);
@@ -1297,6 +1323,76 @@ test("bot settings: moving an announcement to a time that just passed does not p
   Object.assign(stored, { post_hour: 20 });
   assert.equal((await change(cookie, { ...update, hour: 16, expectedUpdatedAt: stored.updated_at })).status, 200);
   assert.equal(run.attempts, 3);
+});
+
+test("bot settings: concurrent announcement update conflict (409) does not write a skip row", async t => {
+  withBotToken(t);
+  withRecurringNotices(t);
+  // Saturday 2027-01-02 16:10 in Seoul.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
+  const db = new FakeDb();
+  const discord = botDiscord();
+  let raced = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "discord.com") return discord(url, init);
+    if (url.hostname === "db.invalid") {
+      // Simulate another writer updating the row after readAnnouncement (GET)
+      // and before the atomic edit RPC.
+      if (req.method === "POST" && url.pathname.endsWith("/rpc/muel_edit_announcement") && !raced) {
+        raced = true;
+        const row = db.rows("muel_announcements").find((r) => r.id === 8);
+        if (row) row.updated_at = "2027-01-02T07:09:59.000000+00:00";
+      }
+      return db.handle(req);
+    }
+    throw new Error(`unexpected fetch ${url.hostname}${url.pathname}`);
+  });
+  const { cookie } = await sessionCookie();
+  const stored = { id: 8, guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, title: null, body: "old", days_mask: 127, post_hour: 20, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT };
+  db.rows("muel_announcements").push(stored);
+
+  const res = await change(cookie, {
+    kind: "announcement.update", id: 8, ...announcement, daysMask: 127, hour: 16, expectedUpdatedAt: STORED_AT,
+  });
+  assert.equal(raced, true);
+  assert.deepEqual(res, { status: 409, body: { error: "conflict" } });
+  assert.equal(db.rows("muel_scheduled_runs").length, 0);
+});
+
+test("bot settings: atomic edit RPC failure keeps schedule and skip ledger unchanged", async t => {
+  withBotToken(t);
+  withRecurringNotices(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  const stored = { id: 8, guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, title: null, body: "old", days_mask: 127, post_hour: 20, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT };
+  db.rows("muel_announcements").push(stored);
+  const changeInput = { kind: "announcement.update", id: 8, ...announcement, daysMask: 127, hour: 16, expectedUpdatedAt: STORED_AT };
+  db.failAnnouncementSkip = true;
+  assert.deepEqual(await change(cookie, changeInput), { status: 503, body: { error: "save_failed" } });
+  assert.equal(stored.post_hour, 20);
+  assert.equal(stored.updated_at, STORED_AT);
+  assert.equal(db.rows("muel_scheduled_runs").length, 0);
+  db.failAnnouncementSkip = false;
+
+  // A flight/unknown owned by the scheduler blocks edits and deletion.
+  const pending = { kind: "announcement", ref_id: "8", occurrence_key: "2027-01-02T16:00", status: "pending", attempts: 1 };
+  db.rows("muel_scheduled_runs").push(pending);
+  assert.deepEqual(await change(cookie, changeInput), { status: 409, body: { error: "conflict" } });
+  assert.deepEqual(await change(cookie, { kind: "announcement.delete", id: 8, expectedUpdatedAt: STORED_AT }), { status: 409, body: { error: "conflict" } });
+  assert.equal(stored.post_hour, 20);
+  assert.equal(pending.status, "pending");
+  assert.equal(pending.attempts, 1);
+
+  // Definitively released legacy claim closes without creating another date key.
+  pending.status = "released";
+  assert.equal((await change(cookie, changeInput)).status, 200);
+  assert.equal(stored.post_hour, 16);
+  assert.equal(db.rows("muel_scheduled_runs").length, 1);
+  assert.equal(pending.attempts, 3);
 });
 
 test("bot settings: recurring notices default to preparing, all mutation kinds are denied, other features still work", async t => {

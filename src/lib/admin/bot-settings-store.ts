@@ -29,11 +29,8 @@ const WELCOME = "muel_welcome_configs";
 const QOTD = "muel_qotd_configs";
 const QUESTIONS = "muel_qotd_questions";
 const ANNOUNCEMENTS = "muel_announcements";
-const RUNS = "muel_scheduled_runs";
 const ANNOUNCEMENT_COLUMNS =
   "id,channel_id,title,body,days_mask,post_hour,post_minute,timezone,mention_role_id,enabled,updated_at";
-const MAX_RUN_ATTEMPTS = 3;
-const SKIPPED = "skipped: the schedule was changed after this time had passed";
 
 type DbError = { code?: string } | null;
 /** Database detail stays on the server. */
@@ -137,25 +134,26 @@ async function saveConfig(
 const ruleOf = (row: Pick<Announcement, "daysMask" | "hour" | "minute" | "enabled">, timeZone: string): WeeklyRule & { enabled: boolean } =>
   ({ daysMask: row.daysMask, hour: row.hour, minute: row.minute, enabled: row.enabled, timeZone });
 
-/** Same as the bot: a change must not itself trigger a late post for today. */
-async function skipOccurrence(guildId: string, row: Announcement, occurrenceKey: string) {
-  const db = getServerSupabase();
-  const { error } = await db.from(RUNS).insert({
-    kind: "announcement",
-    ref_id: String(row.id),
-    occurrence_key: occurrenceKey,
-    guild_id: guildId,
-    channel_id: row.channelId,
-    status: "failed",
-    attempts: 1,
-    last_error: SKIPPED,
+/** One database transaction fences schedule mutation and the skip ledger.
+ * A pending delivery is a conflict, not proof that there was no send.
+ */
+async function editAnnouncement(
+  guildId: string,
+  id: number,
+  expectedUpdatedAt: string,
+  values: Record<string, unknown> | null,
+  skip: string | null,
+) {
+  const { data, error } = await getServerSupabase().rpc("muel_edit_announcement", {
+    p_guild_id: guildId,
+    p_id: id,
+    p_expected_updated_at: expectedUpdatedAt,
+    p_values: values,
+    p_skip_date: skip,
   });
-  if (error?.code !== "23505") return check(error, "skip occurrence");
-  const { error: closeError } = await db.from(RUNS)
-    .update({ attempts: MAX_RUN_ATTEMPTS, last_error: SKIPPED })
-    .eq("kind", "announcement").eq("ref_id", String(row.id))
-    .like("occurrence_key", `${occurrenceKey}%`).in("status", ["pending", "released"]);
-  check(closeError, "close claimed occurrence");
+  check(error, "edit announcement");
+  if (data === "conflict") throw new BotSettingsConflict();
+  if (data !== "ok") throw new Error("bot settings: unexpected announcement edit result");
 }
 
 async function updateAnnouncement(
@@ -166,12 +164,7 @@ async function updateAnnouncement(
   values: Record<string, unknown>,
 ) {
   const skip = occurrenceToSkip(ruleOf(before, before.timeZone), ruleOf(after, before.timeZone), Date.now());
-  if (skip) await skipOccurrence(guildId, before, skip);
-  const { data, error } = await getServerSupabase().from(ANNOUNCEMENTS)
-    .update({ ...values, updated_at: new Date().toISOString() })
-    .eq("guild_id", guildId).eq("id", before.id).eq("updated_at", expectedUpdatedAt).select("id");
-  check(error, "update announcement");
-  if (!data?.length) throw new BotSettingsConflict();
+  return editAnnouncement(guildId, before.id, expectedUpdatedAt, values, skip);
 }
 
 async function createAnnouncement(guildId: string, actorId: string, values: Record<string, unknown>) {
@@ -185,12 +178,11 @@ async function createAnnouncement(guildId: string, actorId: string, values: Reco
   if (await countRows() >= MAX_ANNOUNCEMENTS) throw new AnnouncementLimitReached();
   const { data, error } = await db.from(ANNOUNCEMENTS)
     .insert({ ...values, guild_id: guildId, timezone: DEFAULT_TIME_ZONE, enabled: true, created_by_user_id: actorId })
-    .select("id").single();
+    .select("id,updated_at").single();
   check(error, "create announcement");
   // Two admins can pass the first count together, so count again and give way.
   if (await countRows() > MAX_ANNOUNCEMENTS) {
-    const { error: undoError } = await db.from(ANNOUNCEMENTS).delete().eq("guild_id", guildId).eq("id", data!.id);
-    check(undoError, "undo announcement");
+    await editAnnouncement(guildId, data!.id, data!.updated_at, null, null);
     throw new AnnouncementLimitReached();
   }
 }
@@ -210,11 +202,7 @@ export async function applyChange(guildId: string, actorId: string, change: BotS
     });
   }
   if (change.kind === "announcement.delete") {
-    const { data, error } = await getServerSupabase().from(ANNOUNCEMENTS).delete()
-      .eq("guild_id", guildId).eq("id", change.id).eq("updated_at", change.expectedUpdatedAt).select("id");
-    check(error, "delete announcement");
-    if (!data?.length) throw new BotSettingsConflict();
-    return;
+    return editAnnouncement(guildId, change.id, change.expectedUpdatedAt, null, null);
   }
 
   const values = change.kind === "announcement.enabled"
