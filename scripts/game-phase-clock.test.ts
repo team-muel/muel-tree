@@ -34,3 +34,13 @@ test("solo and multi-human caps mirror server contract", () => {
   assert.equal(mercenaryCapacity(7, 6, 12), 5);
   assert.equal(mercenaryCapacity(0, 0, 12), 0);
 });
+
+import { readFileSync } from "node:fs";
+test("AI dialogue toggle sends explicit false and only host controls it", () => {
+  const source=readFileSync("src/lib/game/api.ts","utf8");
+  const lobby=readFileSync("src/components/game/LobbyPhase.tsx","utf8");
+  assert.match(source,/if \(settings.aiDialogue !== undefined\) patch.aiDialogue = settings.aiDialogue/);
+  assert.match(lobby,/!isHost \|\| dialoguePending/);
+  assert.match(lobby,/role="switch" aria-label="AI 용병 대화" aria-checked=\{aiDialogue\}/);
+  assert.match(lobby,/match.settings.aiDialogue === undefined \|\| match.settings.aiDialogue === true/);
+});

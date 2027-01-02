@@ -88,6 +88,7 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
   const [confirmKick, setConfirmKick] = useState<string | null>(null);
   const [leavePending, setLeavePending] = useState(false);
   const [neutralPending, setNeutralPending] = useState(false);
+  const [dialoguePending, setDialoguePending] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const [aiRemoving, setAiRemoving] = useState<string | null>(null);
@@ -112,6 +113,20 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
   const openSeats = mercenaryCapacity(seatedPlayers.length, seatedPlayers.filter((p) => p.isAi).length, maxPlayers);
   const canInviteAi = !!isHost && openSeats > 0;
 
+  const aiDialogue = match.settings.aiDialogue === undefined || match.settings.aiDialogue === true;
+  async function setDialogue(enabled: boolean) {
+    if (!gameJwt || !match.id || !isHost || dialoguePending || neutralPending || enabled === aiDialogue) return;
+    setActionError(null);
+    setDialoguePending(true);
+    try {
+      await updateMatchSettings(match.id, { aiDialogue: enabled }, gameJwt);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "설정 변경 실패");
+    } finally {
+      setDialoguePending(false);
+    }
+  }
+
   // 중립(파스아) 등장 모드 (M3-1, 결정 잠금 #2). auto = 존재를 알 수 없는 확률 등장.
   // 등장 자격(8인+)은 최소 시작 인원과 일치 — playerCount.min 단일 출처.
   const neutralMode = resolveNeutralMode(match.settings);
@@ -133,7 +148,7 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
       : null;
 
   async function setNeutral(mode: NeutralMode) {
-    if (!gameJwt || !match.id || neutralPending || mode === neutralMode) return;
+    if (!gameJwt || !match.id || neutralPending || dialoguePending || mode === neutralMode) return;
     setActionError(null);
     setNeutralPending(true);
     try {
@@ -322,7 +337,7 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
                 <button
                   key={mode}
                   type="button"
-                  disabled={!gameJwt || neutralPending || (mode !== "auto" && !neutralEligible)}
+                  disabled={!gameJwt || neutralPending || dialoguePending || (mode !== "auto" && !neutralEligible)}
                   aria-pressed={neutralMode === mode}
                   onClick={() => setNeutral(mode)}
                   className={`rounded border px-2 py-0.5 text-xs transition-colors disabled:opacity-40 ${
@@ -346,6 +361,21 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
             ? "자동: 중립(파스아)이 나올지 아무도 모릅니다. 방장은 강제로 켜거나 끌 수 있어요."
             : `중립은 ${minPlayers}인부터 등장할 수 있어요. 그 전까지는 자동(미등장)입니다.`}
         </p>
+      </div>
+
+      <div className="rounded-md border border-white/10 bg-black/20 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm text-white/75">AI 용병 대화</span>
+          {isHost ? (
+            <button type="button" role="switch" aria-label="AI 용병 대화" aria-checked={aiDialogue}
+              disabled={!gameJwt || dialoguePending || neutralPending}
+              onClick={() => setDialogue(!aiDialogue)}
+              className="rounded border border-white/15 px-3 py-1 text-xs text-white/75 disabled:opacity-40">
+              {dialoguePending ? "변경 중…" : aiDialogue ? "켜짐" : "꺼짐"}
+            </button>
+          ) : <span className="text-xs text-white/55">{aiDialogue ? "켜짐" : "꺼짐"}</span>}
+        </div>
+        <p className="mt-1.5 text-xs leading-5 text-white/35">용병의 공개 토론과 최후 반론을 켜거나 끕니다. 외부 AI에 대화를 전송하지 않으며, 투표·밤 행동은 계속합니다.</p>
       </div>
 
       <PaceSettings
