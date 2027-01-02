@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import {
   adminJson,
   applySessionCookie,
+  botInviteUrl,
+  canStartLogin,
   getAdminConfig,
   missingAdminEnv,
   resolveSession,
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 // Reports env var *names* that are missing, never values.
 export async function GET(req: NextRequest) {
   const config = getAdminConfig();
-  if (!config) {
+  if (!canStartLogin(config)) {
     return adminJson({ configured: false, missing: missingAdminEnv(), user: null });
   }
   const resolved = await resolveSession(req, config);
@@ -23,7 +25,7 @@ export async function GET(req: NextRequest) {
     adminJson({
       configured: true,
       missing: [],
-      botTokenConfigured: config.botToken !== null,
+      inviteUrl: botInviteUrl(config),
       sessionStoreUnavailable: resolved.storeUnavailable,
       user: user
         ? {

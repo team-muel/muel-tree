@@ -5,7 +5,7 @@
 // secret stays in server env. Rotating the secret invalidates every
 // stored transaction/session (fail-closed re-login).
 
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 
 function sealKey(secret: string): Buffer {
   return createHash("sha256").update(secret, "utf8").digest();
@@ -39,6 +39,14 @@ export function unsealValue<T>(secret: string, sealed: string): T | null {
 /** Lookup hash for an opaque handle/session id/state. Never store the raw value as a key. */
 export function hashOpaque(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+/**
+ * Per-account label for the session limit. Keyed, because a plain hash of a
+ * Discord id could be reversed by trying every id.
+ */
+export function accountLabel(secret: string, userId: string): string {
+  return createHmac("sha256", sealKey(secret)).update(`admin-account:${userId}`, "utf8").digest("hex");
 }
 
 /** 32 random bytes, base64url — the 43-char opaque shape the web OAuth contract requires. */

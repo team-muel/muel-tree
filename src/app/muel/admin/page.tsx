@@ -35,6 +35,13 @@ export default function MuelAdminPage() {
         </div>
       </header>
       <div className="mx-auto max-w-6xl px-5 pb-16 pt-8 sm:px-8 sm:pt-12">
+        <section aria-labelledby="panel-title" className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-ink/15 bg-white p-6 sm:px-10">
+          <div>
+            <h2 id="panel-title" className="text-xl font-bold">서버 관리 패널 접속 안내</h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink/75">환영 인사와 오늘의 질문은 로그인·권한 확인 후 이용할 수 있도록 준비했어요. 반복 공지 웹 편집은 별도 전환 전까지 준비 중이에요.</p>
+          </div>
+          <Link href="/admin" className="rounded-full bg-ink px-6 py-3 text-sm font-semibold text-white transition hover:bg-ink/80">관리 패널 열기</Link>
+        </section>
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           <section aria-labelledby="admin-title" className="rounded-3xl bg-linear-to-br from-[#a2e61d] to-[#ffde90] p-7 sm:p-10">
             <p className="text-xs font-semibold uppercase tracking-widest text-ink/65">Management / Preview</p>
@@ -43,11 +50,11 @@ export default function MuelAdminPage() {
           </section>
           <section aria-labelledby="access-title" className="flex flex-col justify-between rounded-3xl border border-ink/15 bg-white p-7 sm:p-10">
             <div>
-              <span className="inline-flex rounded-full bg-ink/8 px-3 py-1 text-xs font-semibold">잠금 · 권한 확인 방식 미연동</span>
+              <span className="inline-flex rounded-full bg-ink/8 px-3 py-1 text-xs font-semibold">이 화면은 안내 전용</span>
               <h2 id="access-title" className="mt-5 text-2xl font-bold leading-tight">관리 권한 확인 필요</h2>
-              <p className="mt-3 text-sm leading-relaxed text-ink/75">Discord 계정 확인만으로 서버 관리자 권한이 증명되지는 않습니다. 현재 웹에서는 서버 목록과 운영 기록을 조회하거나 설정을 변경할 수 없습니다.</p>
+              <p className="mt-3 text-sm leading-relaxed text-ink/75">Discord 계정 확인만으로 서버 관리자 권한이 증명되지는 않습니다. 이 안내 화면에서는 서버 목록과 운영 기록을 조회하거나 설정을 변경하지 않습니다. 실제 권한과 이용 가능 상태는 관리 패널에서 확인해 주세요.</p>
             </div>
-            <p className="mt-8 border-t border-ink/10 pt-4 text-xs leading-relaxed text-ink/65">실시간 데이터 없음 · 관리 토큰 요청 없음 · 웹 변경 기능 없음</p>
+            <p className="mt-8 border-t border-ink/10 pt-4 text-xs leading-relaxed text-ink/65">이 화면: 실시간 데이터 없음 · 관리 토큰 요청 없음 · 설정 변경 없음</p>
           </section>
         </div>
         <section aria-labelledby="modules-title" className="mt-12">
