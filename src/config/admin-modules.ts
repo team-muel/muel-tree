@@ -14,6 +14,11 @@
 // Each setting declares its own precedence, because gating settings
 // (e.g. "notifications off in this channel") must let the channel win,
 // while preference settings (e.g. delivery target) must let the user win.
+// Gating settings additionally obey a guild ceiling: a module the guild
+// layer has off (stored guild value, else the registry default) cannot
+// be turned back on by a channel or personal row. Narrower layers may
+// only narrow a guild-enabled module, never expand a guild-disabled one
+// (the resolveChannelModule semantics of the web admin contract).
 
 export type SettingScope = "guild" | "channel" | "user";
 
@@ -30,6 +35,12 @@ export type SettingDefinition = {
   scopes: readonly SettingScope[];
   /** Resolution order, first stored value wins. */
   precedence: readonly SettingScope[];
+  /**
+   * Boolean module gate. When true, the guild layer is a ceiling: if it
+   * resolves to false, channel/user rows cannot re-enable the module.
+   * Non-gating settings keep plain precedence.
+   */
+  gating?: boolean;
   defaultValue: SettingValue;
 };
 
@@ -79,10 +90,11 @@ export const adminModules: readonly AdminModule[] = [
       {
         key: "enabled",
         label: "멤버 로그 사용",
-        description: "서버 기본값이며, 채널마다 끌 수 있습니다.",
+        description: "서버에서 꺼져 있으면 채널에서 켤 수 없고, 켜져 있으면 채널마다 끌 수 있습니다.",
         type: "boolean",
         scopes: ["guild", "channel"],
         precedence: ["channel", "guild"],
+        gating: true,
         defaultValue: false,
       },
     ],
@@ -95,10 +107,11 @@ export const adminModules: readonly AdminModule[] = [
       {
         key: "enabled",
         label: "알림 사용",
-        description: "채널에서 끄면 개인 설정보다 우선합니다.",
+        description: "서버에서 꺼져 있으면 채널·개인 설정으로 켤 수 없습니다. 채널에서 끄면 개인 설정보다 우선합니다.",
         type: "boolean",
         scopes: ["guild", "channel", "user"],
         precedence: ["channel", "user", "guild"],
+        gating: true,
         defaultValue: false,
       },
       {
@@ -124,10 +137,11 @@ export const adminModules: readonly AdminModule[] = [
       {
         key: "enabled",
         label: "명령 응답 사용",
-        description: "명령 타입 채널에서만 켜는 식으로 채널마다 정할 수 있습니다.",
+        description: "서버에서 꺼져 있으면 채널에서 켤 수 없고, 켜져 있으면 채널마다 끌 수 있습니다.",
         type: "boolean",
         scopes: ["guild", "channel"],
         precedence: ["channel", "guild"],
+        gating: true,
         defaultValue: true,
       },
     ],
@@ -197,11 +211,10 @@ export function resolveSetting(
       : scope === "channel"
         ? context.channelId
         : context.userId;
-
-  for (const scope of definition.precedence) {
+  const rowFor = (scope: SettingScope): StoredSetting | undefined => {
     const scopeId = scopeIdFor(scope);
-    if (!scopeId) continue;
-    const row = rows.find(
+    if (!scopeId) return undefined;
+    return rows.find(
       (r) =>
         r.moduleKey === moduleKey &&
         r.settingKey === definition.key &&
@@ -209,7 +222,48 @@ export function resolveSetting(
         r.scopeId === scopeId &&
         isValidSettingValue(definition, r.value),
     );
-    if (row) return { value: row.value, source: scope };
+  };
+
+  let winner: ResolvedSetting = { value: definition.defaultValue, source: "default" };
+  for (const scope of definition.precedence) {
+    const row = rowFor(scope);
+    if (row) {
+      winner = { value: row.value, source: scope };
+      break;
+    }
   }
-  return { value: definition.defaultValue, source: "default" };
+
+  if (definition.gating && definition.type === "boolean" && winner.value === true) {
+    // Guild ceiling: the guild layer (stored row, else registry default)
+    // must itself be enabled before any narrower layer may enable the
+    // module. A channel/personal "on" under a guild "off" resolves to
+    // off, attributed to the guild layer that imposed the ceiling. The
+    // stored narrower row is kept, so enabling the guild later applies
+    // it without re-entry.
+    const guildRow = rowFor("guild");
+    const ceiling = guildRow ? guildRow.value === true : definition.defaultValue === true;
+    if (!ceiling) {
+      return { value: false, source: guildRow ? "guild" : "default" };
+    }
+  }
+  return winner;
+}
+
+/** Resolve the value a layer editor should show, independently of the
+ * effective channel/user context. An explicit local override remains
+ * visible even when a guild gate suppresses it. A missing override inherits
+ * the guild value (or registry default), not an unrelated narrower layer.
+ */
+export function resolveSettingEditorValue(
+  definition: SettingDefinition,
+  moduleKey: string,
+  rows: readonly StoredSetting[],
+  context: { guildId: string; channelId?: string; userId: string },
+  layer: SettingScope,
+): SettingValue {
+  const scopeId = layer === "guild" ? context.guildId : layer === "channel" ? context.channelId : context.userId;
+  const local = scopeId && rows.find(row => row.scopeType === layer && row.scopeId === scopeId &&
+    row.moduleKey === moduleKey && row.settingKey === definition.key && isValidSettingValue(definition, row.value));
+  if (local) return local.value;
+  return resolveSetting(definition, moduleKey, rows.filter(row => row.scopeType === "guild"), context).value;
 }

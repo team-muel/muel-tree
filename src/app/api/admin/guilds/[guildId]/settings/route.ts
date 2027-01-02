@@ -5,7 +5,7 @@ import {
   isValidSettingValue,
 } from "@/config/admin-modules";
 import { requireAdminGuild } from "@/lib/admin/guard";
-import { adminJson, fetchGuildChannels, isSameOrigin, isSnowflake } from "@/lib/admin/session";
+import { adminJson, isSameOrigin, isSnowflake } from "@/lib/admin/session";
 import {
   SettingsStoreUnavailable,
   deleteSetting,
@@ -27,8 +27,12 @@ const bodySchema = z.object({
 });
 
 // Save one module setting at one layer. Validation order: same-origin →
-// session → live admin gate → registry (module/setting/scope/value) →
-// channel membership → store.
+// server session → live admin gate with verified bot installation →
+// registry (module/setting/scope/value) → channel membership against the
+// guild's live channel list → store. Channel membership that cannot be
+// verified (channel list unavailable) or does not hold (channel belongs
+// to another guild) fails closed before any upsert/delete — channel rows
+// are never saved as unverified.
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ guildId: string }> },
@@ -37,51 +41,51 @@ export async function PUT(
   const { guildId } = await params;
   const guard = await requireAdminGuild(req, guildId);
   if (!guard.ok) return guard.response;
-  const { config, session, guild } = guard.context;
+  const { session, guild, bot, finish } = guard.context;
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return adminJson({ error: "invalid_setting" }, 400);
+  if (!parsed.success) return finish(adminJson({ error: "invalid_setting" }, 400));
   const { scopeType, moduleKey, settingKey, value } = parsed.data;
 
   const definition = getSettingDefinition(moduleKey, settingKey);
   if (!definition || !definition.scopes.includes(scopeType)) {
-    return adminJson({ error: "invalid_setting" }, 400);
+    return finish(adminJson({ error: "invalid_setting" }, 400));
   }
   if (value !== null && !isValidSettingValue(definition, value)) {
-    return adminJson({ error: "invalid_setting" }, 400);
+    return finish(adminJson({ error: "invalid_setting" }, 400));
   }
 
   let scopeId: string;
   if (scopeType === "guild") {
     if (parsed.data.scopeId && parsed.data.scopeId !== guild.id) {
-      return adminJson({ error: "invalid_setting" }, 400);
+      return finish(adminJson({ error: "invalid_setting" }, 400));
     }
     scopeId = guild.id;
   } else if (scopeType === "user") {
-    if (parsed.data.scopeId && parsed.data.scopeId !== session.user.id) {
-      return adminJson({ error: "invalid_setting" }, 400);
+    if (parsed.data.scopeId && parsed.data.scopeId !== session.actorId) {
+      return finish(adminJson({ error: "invalid_setting" }, 400));
     }
-    scopeId = session.user.id;
+    scopeId = session.actorId;
   } else {
     if (!isSnowflake(parsed.data.scopeId)) {
-      return adminJson({ error: "invalid_setting" }, 400);
+      return finish(adminJson({ error: "invalid_setting" }, 400));
     }
     scopeId = parsed.data.scopeId;
-    // Resetting only removes a row in this guild, so a deleted channel's
-    // leftover override can still be cleared.
-    if (value !== null) {
-      const channels = await fetchGuildChannels(config, guild.id);
-      if (!channels) return adminJson({ error: "discord_unavailable" }, 502);
-      if (!channels.some((channel) => channel.id === scopeId)) {
-        return adminJson({ error: "channel_not_in_guild" }, 400);
-      }
+    if (!bot.channelsKnown) {
+      // Membership is unknown, not empty: refuse the write (including
+      // resets) instead of storing a row for a channel that may belong
+      // to another guild.
+      return finish(adminJson({ error: "channel_list_unavailable" }, 502));
+    }
+    if (!bot.channels.some((channel) => channel.id === scopeId)) {
+      return finish(adminJson({ error: "channel_not_in_guild" }, 400));
     }
   }
 
   try {
     if (value === null) {
       await deleteSetting({ guildId: guild.id, scopeType, scopeId, moduleKey, settingKey });
-      return adminJson({ ok: true, reset: true });
+      return finish(adminJson({ ok: true, reset: true, warnings: [] }));
     }
     const saved = await upsertSetting({
       guildId: guild.id,
@@ -90,13 +94,13 @@ export async function PUT(
       moduleKey,
       settingKey,
       value,
-      updatedBy: session.user.id,
+      updatedBy: session.actorId,
     });
-    return adminJson({ ok: true, setting: saved });
+    return finish(adminJson({ ok: true, setting: saved, warnings: [] }));
   } catch (error) {
     if (error instanceof SettingsStoreUnavailable) {
-      return adminJson({ error: "settings_store_unavailable" }, 503);
+      return finish(adminJson({ error: "settings_store_unavailable" }, 503));
     }
-    return adminJson({ error: "settings_unavailable" }, 503);
+    return finish(adminJson({ error: "settings_unavailable" }, 503));
   }
 }

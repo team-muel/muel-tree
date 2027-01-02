@@ -1,46 +1,60 @@
 import { NextRequest } from "next/server";
 import {
-  BotGuildCheck,
   adminJson,
-  botGuildCheck,
+  adminVia,
+  applySessionCookie,
+  fetchBotPresence,
+  fetchUserGuilds,
   getAdminConfig,
   guildIconUrl,
+  isGuildAdmin,
   missingAdminEnv,
-  readSession,
+  resolveSession,
 } from "@/lib/admin/session";
 
 export const dynamic = "force-dynamic";
 
-// Server selection list: guilds the user administered at login, re-checked
-// live with the bot token. Guilds without the bot, or where the user is no
-// longer an admin, are left out. `unchecked` counts guilds Discord did not
-// answer for, so a partial outage is not shown as "no servers".
+// Server selection list: only guilds where the signed-in user is owner,
+// ADMINISTRATOR, or MANAGE_GUILD. Guilds the user merely belongs to are
+// not returned, so the dashboard never renders other servers' names.
+// `botPresent` is null when no bot token is configured or Discord could
+// not be checked; it is never guessed. This list only annotates bot
+// presence for selection — opening a guild goes through the route guard,
+// which fails closed unless bot installation is verified.
 export async function GET(req: NextRequest) {
   const config = getAdminConfig();
   if (!config) {
     return adminJson({ error: "admin_not_configured", missing: missingAdminEnv() }, 503);
   }
-  const session = readSession(req, config);
-  if (!session) return adminJson({ error: "login_required" }, 401);
+  const resolved = await resolveSession(req, config);
+  const finish = (res: ReturnType<typeof adminJson>) =>
+    applySessionCookie(res, req, resolved);
+  if (resolved.storeUnavailable) {
+    return finish(adminJson({ error: "auth_store_unavailable" }, 503));
+  }
+  if (!resolved.session) return finish(adminJson({ error: "login_required" }, 401));
 
-  const queue = [...session.guildIds];
-  const checks: BotGuildCheck[] = [];
-  await Promise.all(
-    Array.from({ length: Math.min(4, queue.length) }, async () => {
-      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-        checks.push(await botGuildCheck(config, id, session.user.id));
-      }
+  const guilds = await fetchUserGuilds(resolved.session.accessToken);
+  if (!guilds) return finish(adminJson({ error: "discord_unavailable" }, 502));
+
+  const administered = guilds.filter(isGuildAdmin);
+  // Presence is checked per listed guild, not by listing every guild the
+  // bot has joined (which truncates at scale and misreports absence).
+  const botPresence = config.botToken
+    ? await fetchBotPresence(config.botToken, administered.map((guild) => guild.id))
+    : null;
+
+  return finish(
+    adminJson({
+      guilds: administered
+        .map((guild) => ({
+          id: guild.id,
+          name: guild.name,
+          iconUrl: guildIconUrl(guild),
+          via: adminVia(guild),
+          botPresent: botPresence ? (botPresence.get(guild.id) ?? null) : null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "ko")),
     }),
   );
-
-  return adminJson({
-    guilds: checks
-      .flatMap((check) =>
-        check.status === "admin"
-          ? [{ id: check.guild.id, name: check.guild.name, iconUrl: guildIconUrl(check.guild), via: check.via }]
-          : [],
-      )
-      .sort((a, b) => a.name.localeCompare(b.name, "ko")),
-    unchecked: checks.filter((check) => check.status === "unavailable").length,
-  });
 }
