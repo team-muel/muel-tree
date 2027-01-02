@@ -14,21 +14,30 @@
 // session's absolute expiry is min(30 minutes, Discord expires_in), set
 // by the web OAuth contract, and expiry means signing in again.
 //
-// Tables: supabase/migrations/006_admin_auth_sessions.sql (idempotent
-// SQL-Editor copy; the canonical migration belongs in muel-bot and has
-// NOT been applied by adding that file). Until it is applied, every
-// operation here throws AdminAuthStoreUnavailable and login fails closed
-// with a setup state instead of falling back to cookie-held tokens.
+// Tables, row/byte limits and idle cleanup: muel-bot
+// supabase/migrations/20270102030000_muel_admin_auth.sql. Inserts go through
+// two database functions that count under a lock, so the limits hold across
+// instances; a full store refuses (AdminAuthStoreFull) and never evicts a live
+// session. If the store cannot be reached, every operation throws
+// AdminAuthStoreUnavailable and login fails closed.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WebAdminSession, WebOAuthTransaction } from "@/lib/muel-web-admin-contract";
 import { getServerSupabase } from "@/lib/server-supabase";
-import { hashOpaque, sealValue, unsealValue } from "@/lib/admin/seal";
+import { accountLabel, hashOpaque, sealValue, unsealValue } from "@/lib/admin/seal";
 
 export class AdminAuthStoreUnavailable extends Error {
   constructor() {
     super("admin auth store unavailable");
     this.name = "AdminAuthStoreUnavailable";
+  }
+}
+
+/** The store works but has no room: for everyone, or for this account. */
+export class AdminAuthStoreFull extends Error {
+  constructor(readonly scope: "all" | "account") {
+    super("admin auth store full");
+    this.name = "AdminAuthStoreFull";
   }
 }
 
@@ -54,6 +63,8 @@ export interface AdminAuthStore {
    * instance) can receive the transaction.
    */
   consumeTransaction(handle: string, state: string): Promise<StoredTransaction | null>;
+  /** Free the place of a login this browser started and will not finish. Best effort. */
+  dropTransaction(handle: string): Promise<void>;
   createSession(sessionId: string, session: StoredSession): Promise<void>;
   getSession(sessionId: string): Promise<StoredSession | null>;
   /** Independent server-side invalidation; idempotent. */
@@ -76,28 +87,22 @@ export function createSupabaseAdminAuthStore(
     }
   };
 
-  // Opportunistic expiry cleanup so the tables stay bounded without a
-  // cron. Best effort: a cleanup failure never blocks the real operation,
-  // and expired rows are unusable either way (expiry is in every filter).
-  async function pruneExpired(table: string, nowIso: string) {
-    try {
-      await client().from(table).delete().lt("expires_at", nowIso);
-    } catch {
-      // Ignored: see above.
-    }
+  async function admit(fn: string, args: Record<string, string>) {
+    const { data, error } = await client().rpc(fn, args);
+    if (!error && data === "ok") return;
+    if (!error && data === "full") throw new AdminAuthStoreFull("all");
+    if (!error && data === "account_full") throw new AdminAuthStoreFull("account");
+    throw new AdminAuthStoreUnavailable();
   }
 
   return {
     async createTransaction(handle, transaction) {
-      const nowIso = new Date().toISOString();
-      await pruneExpired(TRANSACTIONS, nowIso);
-      const { error } = await client().from(TRANSACTIONS).insert({
-        handle_hash: hashOpaque(handle),
-        state_hash: hashOpaque(transaction.state),
-        payload: sealValue(secret, transaction),
-        expires_at: new Date(transaction.expiresAt).toISOString(),
+      await admit("muel_admin_auth_admit_transaction", {
+        p_handle_hash: hashOpaque(handle),
+        p_state_hash: hashOpaque(transaction.state),
+        p_payload: sealValue(secret, transaction),
+        p_expires_at: new Date(transaction.expiresAt).toISOString(),
       });
-      if (error) throw new AdminAuthStoreUnavailable();
     },
 
     async consumeTransaction(handle, state) {
@@ -117,15 +122,21 @@ export function createSupabaseAdminAuthStore(
       return unsealValue<StoredTransaction>(secret, rows[0].payload);
     },
 
+    async dropTransaction(handle) {
+      try {
+        await client().from(TRANSACTIONS).delete().eq("handle_hash", hashOpaque(handle));
+      } catch {
+        // It expires by itself within five minutes.
+      }
+    },
+
     async createSession(sessionId, session) {
-      const nowIso = new Date().toISOString();
-      await pruneExpired(SESSIONS, nowIso);
-      const { error } = await client().from(SESSIONS).insert({
-        session_id_hash: hashOpaque(sessionId),
-        payload: sealValue(secret, session),
-        expires_at: new Date(session.expiresAt).toISOString(),
+      await admit("muel_admin_auth_admit_session", {
+        p_session_id_hash: hashOpaque(sessionId),
+        p_account_hash: accountLabel(secret, session.actorId),
+        p_payload: sealValue(secret, session),
+        p_expires_at: new Date(session.expiresAt).toISOString(),
       });
-      if (error) throw new AdminAuthStoreUnavailable();
     },
 
     async getSession(sessionId) {

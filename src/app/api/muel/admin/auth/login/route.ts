@@ -1,20 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createWindowLimiter } from "@/lib/admin/login-limit";
 import { startWebOAuth } from "@/lib/muel-web-admin-contract";
 import {
+  AdminAuthStoreFull,
   AdminAuthStoreUnavailable,
   createSupabaseAdminAuthStore,
 } from "@/lib/admin/auth-store";
 import { createOpaqueId } from "@/lib/admin/seal";
 import {
   adminJson,
+  canStartLogin,
   getAdminConfig,
   missingAdminEnv,
+  readPendingHandle,
   redirectUri,
   safeReturnTo,
   setPendingCookie,
 } from "@/lib/admin/session";
 
 export const dynamic = "force-dynamic";
+
+// Every start takes one of 64 shared places for up to five minutes, so one
+// address may not take many. Counted per instance and never stored; the
+// database limit is what actually holds.
+const allowStart = createWindowLimiter(8, 5 * 60_000);
+
+// Next answers HEAD with GET by default, which would start a login.
+export function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET", "Cache-Control": "private, no-store" } });
+}
 
 // Starts Discord OAuth2 authorization-code flow with PKCE (S256) via the
 // web contract. The state + code verifier are stored server-side as a
@@ -24,7 +38,7 @@ export const dynamic = "force-dynamic";
 // contract's https callback path.
 export async function GET(req: NextRequest) {
   const config = getAdminConfig();
-  if (!config) {
+  if (!canStartLogin(config)) {
     return adminJson({ error: "admin_not_configured", missing: missingAdminEnv() }, 503);
   }
 
@@ -43,16 +57,30 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const fail = (code: string) => {
+    const url = new URL("/admin", req.nextUrl.origin);
+    url.searchParams.set("error", code);
+    const res = NextResponse.redirect(url);
+    res.headers.set("Cache-Control", "private, no-store");
+    return res;
+  };
+  if (!allowStart(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown")) {
+    return fail("login_busy");
+  }
+
+  const store = createSupabaseAdminAuthStore(config.sessionSecret);
+  const abandoned = readPendingHandle(req);
+  if (abandoned) await store.dropTransaction(abandoned);
+
   const handle = createOpaqueId();
   try {
-    await createSupabaseAdminAuthStore(config.sessionSecret).createTransaction(handle, {
+    await store.createTransaction(handle, {
       ...started.transaction,
       returnTo: safeReturnTo(req.nextUrl.searchParams.get("returnTo")),
     });
   } catch (error) {
-    if (error instanceof AdminAuthStoreUnavailable) {
-      return adminJson({ error: "auth_store_unavailable" }, 503);
-    }
+    if (error instanceof AdminAuthStoreFull) return fail("login_busy");
+    if (error instanceof AdminAuthStoreUnavailable) return fail("auth_store_unavailable");
     throw error;
   }
 

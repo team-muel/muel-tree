@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { finishWebOAuth } from "@/lib/muel-web-admin-contract";
 import {
+  AdminAuthStoreFull,
   AdminAuthStoreUnavailable,
   AdminUserProfile,
   createSupabaseAdminAuthStore,
 } from "@/lib/admin/auth-store";
 import { createOpaqueId } from "@/lib/admin/seal";
 import {
+  administersMuelGuild,
+  canStartLogin,
   clearPendingCookie,
   exchangeTokenForm,
   fetchCurrentUserRaw,
@@ -14,11 +17,17 @@ import {
   parseAdminUser,
   readPendingHandle,
   redirectUri,
+  revokeToken,
   safeReturnTo,
   setSessionCookie,
 } from "@/lib/admin/session";
 
 export const dynamic = "force-dynamic";
+
+// Next answers HEAD with GET by default, which could finish a login.
+export function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET", "Cache-Control": "private, no-store" } });
+}
 
 // OAuth redirect target. Register this exact URL in the Discord Developer
 // Portal for every https origin that serves the dashboard:
@@ -27,7 +36,9 @@ export const dynamic = "force-dynamic";
 // https://discord.com (missing iss is rejected), atomic single-use
 // consumption of the server-stored pending transaction, exact
 // identify+guilds scope, and an absolute session expiry of
-// min(30 minutes, expires_in) with no refresh token stored. Failures
+// min(30 minutes, expires_in) with no refresh token stored. A session is
+// then issued only to an admin of a server Muel is in; anyone else gets the
+// invite page and their token is revoked, not stored. Failures
 // redirect back to /admin with a generic error code; the authorization
 // code and tokens are never echoed to the browser, and the session
 // cookie carries only an opaque session id.
@@ -41,16 +52,20 @@ export async function GET(req: NextRequest) {
     clearPendingCookie(res, req);
     return res;
   };
-  if (!config) return fail("not_configured");
+  if (!canStartLogin(config)) return fail("not_configured");
 
   const params = req.nextUrl.searchParams;
-  if (params.get("error")) return fail("denied");
-
   const store = createSupabaseAdminAuthStore(config.sessionSecret);
-  const state: { returnTo: string; profile: AdminUserProfile | null; storeUnavailable: boolean } = {
+  if (params.get("error")) {
+    const handle = readPendingHandle(req);
+    if (handle) await store.dropTransaction(handle);
+    return fail("denied");
+  }
+
+  const state: { returnTo: string; profile: AdminUserProfile | null; failure: string | null } = {
     returnTo: "/admin",
     profile: null,
-    storeUnavailable: false,
+    failure: null,
   };
 
   const finished = await finishWebOAuth(
@@ -70,7 +85,7 @@ export async function GET(req: NextRequest) {
           if (transaction) state.returnTo = transaction.returnTo;
           return transaction;
         } catch (error) {
-          if (error instanceof AdminAuthStoreUnavailable) state.storeUnavailable = true;
+          if (error instanceof AdminAuthStoreUnavailable) state.failure = "auth_store_unavailable";
           throw error;
         }
       },
@@ -86,9 +101,21 @@ export async function GET(req: NextRequest) {
         }
         const sessionId = createOpaqueId();
         try {
+          const eligible = await administersMuelGuild(config, session.accessToken, session.actorId);
+          if (eligible !== "yes") {
+            state.failure = eligible === "none" ? "no_muel_server" : "server_check_failed";
+            throw new Error("no verified Muel server");
+          }
+          // The check may take seconds; never store a session that has expired.
+          if (session.expiresAt <= Date.now()) throw new Error("session expired");
           await store.createSession(sessionId, { ...session, user: state.profile });
         } catch (error) {
-          if (error instanceof AdminAuthStoreUnavailable) state.storeUnavailable = true;
+          if (error instanceof AdminAuthStoreUnavailable) state.failure = "auth_store_unavailable";
+          if (error instanceof AdminAuthStoreFull) {
+            state.failure = error.scope === "account" ? "too_many_sessions" : "login_busy";
+          }
+          // Nothing will hold this token, so do not leave it alive.
+          await revokeToken(config, session.accessToken);
           throw error;
         }
         return sessionId;
@@ -97,7 +124,7 @@ export async function GET(req: NextRequest) {
   );
 
   if (!finished) {
-    if (state.storeUnavailable) return fail("auth_store_unavailable");
+    if (state.failure) return fail(state.failure);
     if (params.get("iss") !== "https://discord.com") return fail("invalid_issuer");
     return fail("exchange_failed");
   }

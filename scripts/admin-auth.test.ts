@@ -17,6 +17,13 @@ const MEMBER_GUILD = "222222222222222222";
 const USER_ID = "333333333333333333";
 const CHANNEL_ID = "444444444444444444";
 const OTHER_CHANNEL_ID = "555555555555555555";
+const LOCKED_CHANNEL_ID = "666666666666666666";
+const VOICE_CHANNEL_ID = "777777777777777777";
+const BOT_USER_ID = "123456789012345678";
+const BOT_ROLE_ID = "121212121212121212";
+const PING_ROLE_ID = "131313131313131313";
+// View, send, embed, history, public threads.
+const BOT_PERMISSIONS = "34359823360";
 
 // ── Fake PostgREST ──────────────────────────────────────────────────────────
 // One shared in-memory database behind every fetch, so two store
@@ -33,6 +40,8 @@ class FakeDb {
   settingsDeletes = 0;
   settingsReads = 0;
   failSessionDelete = false;
+  failTables = new Set<string>();
+  nextId = 1;
 
   rows(table: string): Row[] {
     let rows = this.tables.get(table);
@@ -49,7 +58,7 @@ class FakeDb {
 
   private matches(row: Row, params: URLSearchParams): boolean {
     for (const [key, value] of params.entries()) {
-      if (key === "select" || key === "on_conflict" || key === "order") continue;
+      if (key === "select" || key === "on_conflict" || key === "order" || key === "limit" || key === "columns") continue;
       if (key === "or") {
         // Settings list filter: guild/channel rows plus the caller's own
         // user rows.
@@ -68,13 +77,31 @@ class FakeDb {
       if (op === "eq" && cell !== operand) return false;
       if (op === "gt" && !(cell > operand)) return false;
       if (op === "lt" && !(cell < operand)) return false;
+      if (op === "is" && (row[key] ?? null) !== null) return false;
+      if (op === "in" && !operand.slice(1, -1).split(",").includes(cell)) return false;
+      if (op === "like" && !cell.startsWith(operand.replace(/%$/, ""))) return false;
     }
     return true;
+  }
+
+  // Same outcomes as muel-bot's 20270102030000_muel_admin_auth.sql, whose own
+  // limits are tested there against PostgreSQL.
+  private rpc(name: string, args: Record<string, string>): string {
+    const session = name === "muel_admin_auth_admit_session";
+    const table = session ? "muel_admin_sessions" : "muel_admin_oauth_transactions";
+    const live = this.rows(table).filter((row) => String(row.expires_at) > new Date().toISOString());
+    this.tables.set(table, live);
+    if (session && live.filter((row) => row.account_hash === args.p_account_hash).length >= 2) return "account_full";
+    if (live.length >= 64) return "full";
+    live.push(Object.fromEntries(Object.entries(args).map(([key, value]) => [key.slice(2), value])));
+    return "ok";
   }
 
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const table = url.pathname.split("/").pop()!;
+    if (url.pathname.includes("/rpc/")) return Response.json(this.rpc(table, await req.json()));
+    if (this.failTables.has(table)) return Response.json({ code: "XX000", message: "db-detail" }, { status: 500 });
     const rows = this.rows(table);
     const single = (req.headers.get("accept") ?? "").includes("vnd.pgrst.object");
 
@@ -90,7 +117,13 @@ class FakeDb {
           const existing = rows.findIndex((r) => key(r) === key(row));
           if (existing >= 0) rows[existing] = row;
           else rows.push(row);
+        } else if (
+          (/_configs$/.test(table) && rows.some((r) => r.guild_id === row.guild_id)) ||
+          (table === "muel_scheduled_runs" && rows.some((r) => r.ref_id === row.ref_id && r.occurrence_key === row.occurrence_key))
+        ) {
+          return Response.json({ code: "23505", message: "duplicate" }, { status: 409 });
         } else {
+          if (table === "muel_announcements") Object.assign(row, { id: this.nextId++, updated_at: new Date().toISOString() });
           rows.push(row);
         }
         saved.push(row);
@@ -99,6 +132,18 @@ class FakeDb {
         return Response.json(single ? saved[0] : saved);
       }
       return new Response(null, { status: 201 });
+    }
+
+    if (req.method === "HEAD") {
+      const total = rows.filter((row) => this.matches(row, url.searchParams)).length;
+      return new Response(null, { headers: { "content-range": `*/${total}` } });
+    }
+
+    if (req.method === "PATCH") {
+      const patch = (await req.json()) as Row;
+      const found = rows.filter((row) => this.matches(row, url.searchParams));
+      for (const row of found) Object.assign(row, patch);
+      return Response.json(found);
     }
 
     if (req.method === "GET") {
@@ -166,6 +211,8 @@ function botDiscord(options: {
       if (options.guild === "unavailable") return new Response(null, { status: 503 });
       return Response.json({ id: ADMIN_GUILD, owner_id: "999999999999999999" });
     }
+    if (url.pathname.endsWith("/users/@me")) return Response.json({ id: BOT_USER_ID });
+    if (url.pathname.endsWith(`/members/${BOT_USER_ID}`)) return Response.json({ roles: [BOT_ROLE_ID] });
     if (url.pathname.endsWith(`/members/${USER_ID}`)) {
       return options.member === "non-member"
         ? new Response(null, { status: 404 })
@@ -174,14 +221,22 @@ function botDiscord(options: {
     if (url.pathname.endsWith("/roles")) {
       // @everyone (id = guild id) carries MANAGE_GUILD unless demoted.
       return Response.json([
-        { id: ADMIN_GUILD, permissions: options.member === "demoted" ? "0" : "32" },
+        { id: ADMIN_GUILD, name: "@everyone", position: 0, permissions: options.member === "demoted" ? "0" : "32" },
+        { id: BOT_ROLE_ID, name: "Muel", position: 2, permissions: BOT_PERMISSIONS },
+        { id: PING_ROLE_ID, name: "알림", position: 1, permissions: "0" },
       ]);
     }
     if (url.pathname.endsWith("/channels")) {
       return options.channels === "unavailable"
         ? new Response(null, { status: 503 })
         : Response.json([
-            { id: CHANNEL_ID, name: "logs", type: 0, parent_id: null, position: 0 },
+            { id: CHANNEL_ID, name: "logs", type: 0, parent_id: null, position: 0, permission_overwrites: [] },
+            {
+              id: LOCKED_CHANNEL_ID, name: "locked", type: 0, parent_id: null, position: 1,
+              // Everyone may write, but the bot's own role may not embed links here.
+              permission_overwrites: [{ id: BOT_ROLE_ID, type: 0, allow: "0", deny: "16384" }],
+            },
+            { id: VOICE_CHANNEL_ID, name: "voice", type: 2, parent_id: null, position: 2, permission_overwrites: [] },
           ]);
     }
     throw new Error(`unexpected discord fetch ${url.pathname}`);
@@ -372,6 +427,9 @@ test("config treats blank env as unset and validates client id / https pinned or
     const config = getAdminConfig();
     assert.equal(config?.clientId, "123456789012345678");
     assert.equal(config?.pinnedOrigin, "https://app.invalid");
+    // Without the bot token a login could only end in a refusal, so it is setup.
+    assert.deepEqual(missingAdminEnv(), ["MUEL_DISCORD_BOT_TOKEN"]);
+    process.env.MUEL_DISCORD_BOT_TOKEN = "test-bot-token";
     assert.deepEqual(missingAdminEnv(), []);
 
     // The web contract requires an https callback: http and scheme-less
@@ -513,9 +571,13 @@ test("bot presence is per-guild and unknown stays unknown", async t => {
 
 // ── Login / callback ────────────────────────────────────────────────────────
 
+let loginAddress = 0;
 async function startLogin() {
   const { GET } = await import("../src/app/api/muel/admin/auth/login/route");
-  const res = await GET(new NextRequest("https://app.invalid/api/muel/admin/auth/login"));
+  // Each login from its own address, so the per-address limit stays out of the way.
+  const res = await GET(new NextRequest("https://app.invalid/api/muel/admin/auth/login", {
+    headers: { "x-forwarded-for": `198.51.100.${++loginAddress}` },
+  }));
   assert.equal(res.status, 307);
   const url = new URL(res.headers.get("location")!);
   const setCookie = res.headers.get("set-cookie") ?? "";
@@ -523,6 +585,7 @@ async function startLogin() {
 }
 
 test("login stores the transaction server-side; cookie holds only an opaque 5-minute handle", async t => {
+  withBotToken(t);
   const db = new FakeDb();
   installFetch(t, db, () => { throw new Error("discord must not be called"); });
 
@@ -547,9 +610,15 @@ test("login stores the transaction server-side; cookie holds only an opaque 5-mi
   assert.doesNotMatch(db.dump(), new RegExp(handle));
 });
 
-function tokenDiscord(options: { scope?: string; expiresIn?: number } = {}) {
+function tokenDiscord(options: { scope?: string; expiresIn?: number } & Parameters<typeof botDiscord>[0] = {}) {
   const tokenBodies: URLSearchParams[] = [];
+  const revoked: string[] = [];
+  const guilds = botDiscord(options);
   const handler: DiscordHandler = (url, init) => {
+    if (url.pathname.endsWith("/oauth2/token/revoke")) {
+      revoked.push(new URLSearchParams(String(init?.body)).get("token")!);
+      return new Response(null, { status: 200 });
+    }
     if (url.pathname.endsWith("/oauth2/token")) {
       tokenBodies.push(new URLSearchParams(String(init?.body)));
       return Response.json({
@@ -561,9 +630,9 @@ function tokenDiscord(options: { scope?: string; expiresIn?: number } = {}) {
     if (url.pathname.endsWith("/users/@me")) {
       return Response.json({ id: USER_ID, username: "admin", global_name: null, avatar: null });
     }
-    throw new Error(`unexpected discord fetch ${url.pathname}`);
+    return guilds(url, init);
   };
-  return { handler, tokenBodies };
+  return { handler, tokenBodies, revoked };
 }
 
 async function runCallback(query: string, pendingCookie: string) {
@@ -574,6 +643,7 @@ async function runCallback(query: string, pendingCookie: string) {
 }
 
 test("callback: missing or wrong iss is rejected before consume/exchange; correct iss then succeeds once", async t => {
+  withBotToken(t);
   const db = new FakeDb();
   const { handler, tokenBodies } = tokenDiscord();
   installFetch(t, db, handler);
@@ -635,6 +705,7 @@ test("callback: missing or wrong iss is rejected before consume/exchange; correc
 });
 
 test("callback: extra granted scope is rejected and creates no session", async t => {
+  withBotToken(t);
   const db = new FakeDb();
   const { handler, tokenBodies } = tokenDiscord({ scope: "identify guilds email" });
   installFetch(t, db, handler);
@@ -859,7 +930,7 @@ test("settings writes are gated, scoped, and channel membership is verified", as
   assert.equal(detail.status, 200);
   const detailBody = await detail.json();
   assert.equal(detailBody.bot.status, "verified");
-  assert.equal(detailBody.channels.length, 1);
+  assert.equal(detailBody.channels.length, 3);
   assert.equal(detailBody.settings.length, 2);
 });
 
@@ -942,4 +1013,279 @@ test("bot-confirmed non-member and demoted admin fail closed despite the OAuth s
     assert.equal(db.settingsWrites.length, 0);
     delete process.env.MUEL_DISCORD_BOT_TOKEN;
   }
+});
+
+// ── Who gets a session ──────────────────────────────────────────────────────
+
+async function signIn(pending?: Awaited<ReturnType<typeof startLogin>>) {
+  const { url, pendingCookie } = pending ?? await startLogin();
+  return runCallback(
+    `code=auth-code&state=${url.searchParams.get("state")}&iss=https://discord.com`,
+    pendingCookie,
+  );
+}
+const errorOf = (res: Response) => new URL(res.headers.get("location")!).searchParams.get("error");
+
+test("only a live admin of a server with Muel gets a session; other tokens are revoked", async t => {
+  withBotToken(t);
+  for (const [options, expected] of [
+    [{ guild: "absent" }, "no_muel_server"],
+    [{ member: "non-member" }, "no_muel_server"],
+    [{ member: "demoted" }, "no_muel_server"],
+    // Discord trouble must not be reported as "Muel is not there".
+    [{ guild: "unavailable" }, "server_check_failed"],
+  ] as const) {
+    const db = new FakeDb();
+    const { handler, revoked } = tokenDiscord(options);
+    t.mock.restoreAll();
+    installFetch(t, db, handler);
+    const res = await signIn();
+    assert.equal(errorOf(res), expected, JSON.stringify(options));
+    assert.doesNotMatch(res.headers.get("set-cookie") ?? "", /muel_admin_session=[A-Za-z0-9_-]{43}/);
+    assert.equal(db.rows("muel_admin_sessions").length, 0);
+    assert.deepEqual(revoked, ["issued-access"]);
+  }
+});
+
+test("a full store refuses without evicting, and logout gives the place back", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  const { handler } = tokenDiscord();
+  installFetch(t, db, handler);
+  await sessionCookie();
+  await sessionCookie();
+  const before = db.rows("muel_admin_sessions").map((row) => row.session_id_hash);
+  assert.equal(errorOf(await signIn()), "too_many_sessions");
+  assert.deepEqual(db.rows("muel_admin_sessions").map((row) => row.session_id_hash), before);
+  // The account label is keyed: the Discord id is not recoverable from it.
+  assert.doesNotMatch(db.dump(), new RegExp(USER_ID));
+
+  db.rows("muel_admin_sessions").pop();
+  assert.equal(errorOf(await signIn()), null);
+});
+
+test("login start: abandoned attempts free their place, one address is limited, HEAD does nothing", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  installFetch(t, db, () => { throw new Error("discord must not be called"); });
+  const login = await import("../src/app/api/muel/admin/auth/login/route");
+  const callback = await import("../src/app/api/muel/admin/auth/callback/route");
+  const start = (cookie = "") => login.GET(new NextRequest("https://app.invalid/api/muel/admin/auth/login", {
+    headers: { cookie, "x-forwarded-for": "203.0.113.9" },
+  }));
+
+  let cookie = "";
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const res = await start(cookie);
+    assert.match(res.headers.get("location")!, /^https:\/\/discord\.com\//);
+    cookie = res.headers.get("set-cookie")!.split(";")[0];
+  }
+  assert.equal(db.rows("muel_admin_oauth_transactions").length, 1);
+  assert.equal(errorOf(await start(cookie)), "login_busy");
+
+  // Cancelling on Discord's page frees the place too.
+  assert.equal(errorOf(await runCallback("error=access_denied", cookie)), "denied");
+  assert.equal(db.rows("muel_admin_oauth_transactions").length, 0);
+
+  for (const head of [login.HEAD(), callback.HEAD()]) {
+    assert.equal(head.status, 405);
+    assert.equal(head.headers.get("set-cookie"), null);
+  }
+});
+
+test("invite links ask only for what the features use and name the server", async () => {
+  const { botInviteUrl, getAdminConfig } = await import("../src/lib/admin/session");
+  const url = new URL(botInviteUrl(getAdminConfig()!, ADMIN_GUILD));
+  assert.equal(url.searchParams.get("permissions"), BOT_PERMISSIONS);
+  assert.equal(url.searchParams.get("scope"), "bot applications.commands");
+  assert.equal(url.searchParams.get("guild_id"), ADMIN_GUILD);
+  assert.equal(new URL(botInviteUrl(getAdminConfig()!)).searchParams.get("guild_id"), null);
+});
+
+// ── Settings muel-bot reads ─────────────────────────────────────────────────
+
+const settingsUrl = (guildId: string) => `https://app.invalid/api/admin/guilds/${guildId}/bot-settings`;
+
+async function botSettings(cookie: string, guildId = ADMIN_GUILD) {
+  const { GET } = await import("../src/app/api/admin/guilds/[guildId]/bot-settings/route");
+  return GET(new NextRequest(settingsUrl(guildId), { headers: { cookie } }), { params: Promise.resolve({ guildId }) });
+}
+async function change(cookie: string, body: unknown, { guildId = ADMIN_GUILD, origin = "https://app.invalid" } = {}) {
+  const { PUT } = await import("../src/app/api/admin/guilds/[guildId]/bot-settings/route");
+  const res = await PUT(new NextRequest(settingsUrl(guildId), {
+    method: "PUT", headers: { cookie, origin, "content-type": "application/json" }, body: JSON.stringify(body),
+  }), { params: Promise.resolve({ guildId }) });
+  return { status: res.status, body: await res.json() };
+}
+const STORED_AT = "2026-06-08T12:00:00.123456+00:00";
+const announcement = {
+  channelId: CHANNEL_ID, title: "", body: "주간 초기화", daysMask: 1, hour: 16, minute: 0, mentionRoleId: null,
+};
+
+test("bot settings: nothing is read or written for anyone but a live admin of a Muel server", async t => {
+  withBotToken(t);
+  const save = { kind: "welcome", enabled: true, channelId: CHANNEL_ID, expectedUpdatedAt: null };
+  for (const [options, guildId, status] of [
+    [{}, MEMBER_GUILD, 403],
+    [{ member: "demoted" }, ADMIN_GUILD, 403],
+    [{ member: "non-member" }, ADMIN_GUILD, 403],
+    [{ guild: "absent" }, ADMIN_GUILD, 403],
+    [{ guild: "unavailable" }, ADMIN_GUILD, 502],
+  ] as const) {
+    const db = new FakeDb();
+    t.mock.restoreAll();
+    installFetch(t, db, botDiscord(options));
+    const { cookie } = await sessionCookie();
+    for (const table of ["muel_welcome_configs", "muel_qotd_configs", "muel_announcements"]) db.failTables.add(table);
+    assert.equal((await botSettings(cookie, guildId)).status, status, JSON.stringify(options));
+    assert.equal((await change(cookie, save, { guildId })).status, status, JSON.stringify(options));
+    assert.equal((await change("", save, { guildId })).status, 401);
+  }
+
+  const db = new FakeDb();
+  t.mock.restoreAll();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  assert.equal((await change(cookie, save, { origin: "https://evil.invalid" })).status, 403);
+  assert.equal(db.rows("muel_welcome_configs").length, 0);
+});
+
+test("bot settings: reads the bot's tables without exposing who set them or other servers", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  db.rows("muel_welcome_configs").push({ guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, enabled: true, set_by_user_id: "999999999999999999", updated_at: STORED_AT });
+  db.rows("muel_announcements").push(
+    { id: 90, guild_id: MEMBER_GUILD, channel_id: OTHER_CHANNEL_ID, title: null, body: "other server", days_mask: 1, post_hour: 1, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT },
+  );
+  db.rows("muel_qotd_questions").push(
+    { guild_id: ADMIN_GUILD, status: "approved", used_at: null, question: "secret question" },
+    { guild_id: ADMIN_GUILD, status: "approved", used_at: STORED_AT, question: "used" },
+    { guild_id: ADMIN_GUILD, status: "pending", used_at: null, question: "suggested" },
+  );
+  const res = await botSettings(cookie);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  const text = await res.text();
+  const view = JSON.parse(text);
+  assert.deepEqual(view.features.welcome, { channelId: CHANNEL_ID, enabled: true, updatedAt: STORED_AT });
+  assert.equal(view.features.qotd, null);
+  assert.deepEqual(view.features.questions, { ready: 1, pending: 1 });
+  assert.deepEqual(view.features.announcements, []);
+  assert.deepEqual(view.channels.map((channel: { id: string }) => channel.id), [CHANNEL_ID, LOCKED_CHANNEL_ID]);
+  assert.deepEqual(view.channels[1].missing, { welcome: [], post: ["링크 첨부"], warnings: [] });
+  assert.deepEqual(view.roles.map((role: { id: string }) => role.id), [BOT_ROLE_ID, PING_ROLE_ID]);
+  assert.doesNotMatch(text, /999999999999999999|secret question|suggested|other server/);
+
+  db.failTables.add("muel_announcements");
+  const failed = await botSettings(cookie);
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /db-detail/);
+});
+
+test("bot settings: welcome and question saves match the bot's rows and never overwrite a newer change", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+
+  const on = { kind: "welcome", enabled: true, channelId: CHANNEL_ID, expectedUpdatedAt: null };
+  const first = await change(cookie, on);
+  assert.equal(first.status, 200);
+  const [row] = db.rows("muel_welcome_configs");
+  assert.deepEqual({ ...row, updated_at: "" }, { guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, enabled: true, set_by_user_id: USER_ID, updated_at: "" });
+  // Opened before the row existed, or before someone else's change: refused.
+  assert.deepEqual(await change(cookie, on), { status: 409, body: { error: "conflict" } });
+  assert.equal((await change(cookie, { ...on, enabled: false, expectedUpdatedAt: STORED_AT })).status, 409);
+  assert.equal(row.enabled, true);
+
+  // Turning off works even when the saved channel is gone.
+  Object.assign(row, { channel_id: OTHER_CHANNEL_ID, updated_at: STORED_AT });
+  assert.equal((await change(cookie, { ...on, enabled: false, channelId: OTHER_CHANNEL_ID, expectedUpdatedAt: STORED_AT })).status, 200);
+  assert.equal(row.enabled, false);
+
+  const qotd = { kind: "qotd", enabled: true, channelId: CHANNEL_ID, hour: 21, minute: 30, openThread: false, expectedUpdatedAt: null };
+  for (const [patch, status, error] of [
+    [{ channelId: OTHER_CHANNEL_ID }, 400, "channel_not_in_guild"],
+    [{ channelId: VOICE_CHANNEL_ID }, 400, "channel_not_in_guild"],
+    [{ channelId: LOCKED_CHANNEL_ID }, 409, "bot_missing_permissions"],
+    [{ hour: 24 }, 400, "invalid_change"],
+    [{ guild_id: MEMBER_GUILD }, 400, "invalid_change"],
+  ] as const) {
+    const refused = await change(cookie, { ...qotd, ...patch });
+    assert.equal(refused.status, status, JSON.stringify(patch));
+    assert.equal(refused.body.error, error);
+  }
+  assert.equal(db.rows("muel_qotd_configs").length, 0);
+  assert.equal((await change(cookie, qotd)).body.features.qotd.minute, 30);
+  assert.equal(db.rows("muel_qotd_configs")[0].timezone, "Asia/Seoul");
+  // Welcome needs no embeds, so the locked channel is fine for it.
+  const current = String(db.rows("muel_welcome_configs")[0].updated_at);
+  assert.equal((await change(cookie, { ...on, channelId: LOCKED_CHANNEL_ID, expectedUpdatedAt: current })).status, 200);
+});
+
+test("bot settings: announcements stay in their server, within the limit, and never ping everyone", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  db.rows("muel_announcements").push(
+    { id: 90, guild_id: MEMBER_GUILD, channel_id: OTHER_CHANNEL_ID, title: null, body: "other", days_mask: 1, post_hour: 1, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT },
+  );
+  const create = { kind: "announcement.create", ...announcement };
+  for (const mentionRoleId of [ADMIN_GUILD, OTHER_CHANNEL_ID]) {
+    assert.equal((await change(cookie, { ...create, mentionRoleId })).body.error, "role_not_in_guild");
+  }
+  for (const bad of [{ body: "  " }, { daysMask: 0 }, { daysMask: 128 }, { body: "가".repeat(1801) }, { title: "가".repeat(101) }]) {
+    assert.equal((await change(cookie, { ...create, ...bad })).body.error, "invalid_change", JSON.stringify(bad).slice(0, 40));
+  }
+  for (const edit of [
+    { kind: "announcement.delete", id: 90, expectedUpdatedAt: STORED_AT },
+    { kind: "announcement.enabled", id: 90, expectedUpdatedAt: STORED_AT, enabled: false },
+    { kind: "announcement.update", id: 90, expectedUpdatedAt: STORED_AT, ...announcement },
+  ]) assert.equal((await change(cookie, edit)).body.error, "conflict", edit.kind);
+  assert.equal(db.rows("muel_announcements")[0].body, "other");
+  assert.equal(db.rows("muel_announcements")[0].enabled, true);
+
+  const made = await change(cookie, { ...create, mentionRoleId: PING_ROLE_ID });
+  const [item] = made.body.features.announcements;
+  assert.equal(item.title, null);
+  assert.equal(item.mentionRoleId, PING_ROLE_ID);
+  assert.equal(db.rows("muel_announcements")[1].created_by_user_id, USER_ID);
+
+  for (let count = 1; count < 10; count++) assert.equal((await change(cookie, create)).status, 200);
+  assert.equal((await change(cookie, create)).body.error, "announcement_limit");
+  assert.equal(db.rows("muel_announcements").length, 11);
+
+  const gone = await change(cookie, { kind: "announcement.delete", id: item.id, expectedUpdatedAt: item.updatedAt });
+  assert.equal(gone.body.features.announcements.length, 9);
+});
+
+test("bot settings: moving an announcement to a time that just passed does not post it late", async t => {
+  withBotToken(t);
+  // Saturday 2027-01-02 16:10 in Seoul.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  const stored = { id: 7, guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, title: null, body: "old", days_mask: 127, post_hour: 20, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT };
+  db.rows("muel_announcements").push(stored);
+  const update = { kind: "announcement.update", id: 7, ...announcement, daysMask: 127 };
+
+  // Text only: today's 20:00 post must still go out.
+  assert.equal((await change(cookie, { ...update, hour: 20, expectedUpdatedAt: STORED_AT })).status, 200);
+  assert.equal(db.rows("muel_scheduled_runs").length, 0);
+
+  assert.equal((await change(cookie, { ...update, hour: 16, expectedUpdatedAt: stored.updated_at })).status, 200);
+  const [run] = db.rows("muel_scheduled_runs");
+  assert.equal(run.occurrence_key, "2027-01-02");
+  assert.equal(run.ref_id, "7");
+  assert.equal(run.status, "failed");
+
+  // The bot had already claimed today: its remaining attempts are used up.
+  Object.assign(run, { status: "released", attempts: 1 });
+  Object.assign(stored, { post_hour: 20 });
+  assert.equal((await change(cookie, { ...update, hour: 16, expectedUpdatedAt: stored.updated_at })).status, 200);
+  assert.equal(run.attempts, 3);
 });

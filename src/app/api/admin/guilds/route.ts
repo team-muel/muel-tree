@@ -3,6 +3,7 @@ import {
   adminJson,
   adminVia,
   applySessionCookie,
+  botInviteUrl,
   fetchBotPresence,
   fetchUserGuilds,
   getAdminConfig,
@@ -53,6 +54,7 @@ export async function GET(req: NextRequest) {
           iconUrl: guildIconUrl(guild),
           via: adminVia(guild),
           botPresent: botPresence ? (botPresence.get(guild.id) ?? null) : null,
+          inviteUrl: botInviteUrl(config, guild.id),
         }))
         .sort((a, b) => a.name.localeCompare(b.name, "ko")),
     }),

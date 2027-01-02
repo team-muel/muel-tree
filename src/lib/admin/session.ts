@@ -101,6 +101,8 @@ export function getAdminConfig(): AdminConfig | null {
   const clientId = configuredClientId();
   const sessionSecret = envValue("MUEL_ADMIN_SESSION_SECRET");
   const pinnedOrigin = configuredPinnedOrigin();
+  // botToken stays nullable here so the guard can name that failure; login
+  // itself needs it (see canStartLogin).
   if (!isSnowflake(clientId) || !sessionSecret || sessionSecret.length < 32) return null;
   if (pinnedOrigin === "invalid") return null;
   return {
@@ -111,6 +113,14 @@ export function getAdminConfig(): AdminConfig | null {
   };
 }
 
+/**
+ * A session is issued only to an admin of a server Muel is in, and only the bot
+ * token can prove that, so without it there is no point in starting a login.
+ */
+export function canStartLogin(config: AdminConfig | null): config is AdminConfig & { botToken: string } {
+  return config !== null && config.botToken !== null;
+}
+
 /** Env var names still needed before login can work. Names only, never values. */
 export function missingAdminEnv(): string[] {
   const missing: string[] = [];
@@ -119,6 +129,7 @@ export function missingAdminEnv(): string[] {
   }
   const secret = envValue("MUEL_ADMIN_SESSION_SECRET");
   if (!secret || secret.length < 32) missing.push("MUEL_ADMIN_SESSION_SECRET (32자 이상)");
+  if (!envValue("MUEL_DISCORD_BOT_TOKEN")) missing.push("MUEL_DISCORD_BOT_TOKEN");
   if (configuredPinnedOrigin() === "invalid") {
     missing.push("MUEL_ADMIN_ORIGIN 또는 NEXT_PUBLIC_SITE_URL (https origin 형식)");
   }
@@ -432,6 +443,38 @@ export async function fetchBotPresence(
   return presence;
 }
 
+const MAX_LOGIN_CANDIDATES = 100;
+const LOGIN_CHECK_DEADLINE_MS = 15_000;
+
+/**
+ * Whether this person really administers at least one server Muel is in,
+ * confirmed by the bot from live roles rather than from the OAuth list alone.
+ * "unknown" means something could not be checked; it must not become "none",
+ * which would tell an admin that Muel is missing from their server.
+ */
+export async function administersMuelGuild(
+  config: AdminConfig,
+  accessToken: string,
+  userId: string,
+): Promise<"yes" | "none" | "unknown"> {
+  if (!config.botToken) return "unknown";
+  const deadline = Date.now() + LOGIN_CHECK_DEADLINE_MS;
+  const guilds = await fetchUserGuilds(accessToken);
+  if (!guilds) return "unknown";
+  const administered = guilds.filter(isGuildAdmin);
+  const candidates = administered.slice(0, MAX_LOGIN_CANDIDATES);
+  let complete = candidates.length === administered.length;
+  for (let index = 0; index < candidates.length; index += 8) {
+    if (Date.now() > deadline) return "unknown";
+    const checks = await Promise.all(
+      candidates.slice(index, index + 8).map((guild) => botGuildCheck(config, guild.id, userId)),
+    );
+    if (checks.some((check) => check.status === "verified" && check.computedAdmin)) return "yes";
+    if (checks.some((check) => check.status === "unavailable")) complete = false;
+  }
+  return complete ? "none" : "unknown";
+}
+
 /** Admin gate: guild owner, ADMINISTRATOR, or MANAGE_GUILD. */
 export function isGuildAdmin(guild: PartialGuild): boolean {
   if (guild.owner) return true;
@@ -469,6 +512,10 @@ export type GuildChannel = {
   position: number;
 };
 
+export type GuildRole = { id: string; name: string; permissions: bigint; position: number };
+
+export type PermissionOverwrite = { id: string; allow: bigint; deny: bigint };
+
 export type BotGuildCheck =
   | { status: "not_configured" }
   | { status: "bot_absent" }
@@ -485,6 +532,9 @@ export type BotGuildCheck =
        * that state; they are never saved as unverified.
        */
       channelsKnown: boolean;
+      /** Server-side only: inputs for working out the bot's own channel permissions. */
+      roles: GuildRole[];
+      overwrites: Map<string, PermissionOverwrite[]>;
     };
 
 /**
@@ -517,6 +567,7 @@ export async function botGuildCheck(
   ]);
 
   const parsedChannels: GuildChannel[] = [];
+  const overwrites = new Map<string, PermissionOverwrite[]>();
   const channelsKnown = channels.ok && Array.isArray(channels.data);
   if (channelsKnown) {
     for (const channel of channels.data as Record<string, unknown>[]) {
@@ -528,6 +579,8 @@ export async function botGuildCheck(
         parentId: isSnowflake(channel.parent_id) ? channel.parent_id : null,
         position: typeof channel.position === "number" ? channel.position : 0,
       });
+      const parsed = parseOverwrites(channel.permission_overwrites);
+      if (parsed) overwrites.set(channel.id, parsed);
     }
     parsedChannels.sort((a, b) => a.position - b.position);
   }
@@ -541,6 +594,8 @@ export async function botGuildCheck(
       computedAdmin: false,
       channels: parsedChannels,
       channelsKnown,
+      roles: [],
+      overwrites,
     };
   }
   if (!member.ok || !roles.ok) return { status: "unavailable" };
@@ -548,12 +603,20 @@ export async function botGuildCheck(
   const memberRoleIds = Array.isArray(member.data.roles)
     ? member.data.roles.filter(isSnowflake)
     : [];
+  const parsedRoles: GuildRole[] = [];
   const rolePermissions = new Map<string, bigint>();
   if (Array.isArray(roles.data)) {
     for (const role of roles.data as Record<string, unknown>[]) {
       if (!isSnowflake(role.id) || typeof role.permissions !== "string") continue;
       try {
-        rolePermissions.set(role.id, BigInt(role.permissions));
+        const permissions = BigInt(role.permissions);
+        rolePermissions.set(role.id, permissions);
+        parsedRoles.push({
+          id: role.id,
+          name: typeof role.name === "string" ? role.name : role.id,
+          permissions,
+          position: typeof role.position === "number" ? role.position : 0,
+        });
       } catch {
         // Skip malformed role rows; the guard still requires verified bot
         // state and a computed admin result from the remaining roles.
@@ -574,7 +637,102 @@ export async function botGuildCheck(
     computedAdmin,
     channels: parsedChannels,
     channelsKnown,
+    roles: parsedRoles,
+    overwrites,
   };
+}
+
+/** Null when the list is missing or malformed: unknown, not "no overwrites". */
+function parseOverwrites(value: unknown): PermissionOverwrite[] | null {
+  if (!Array.isArray(value)) return null;
+  const parsed: PermissionOverwrite[] = [];
+  for (const entry of value as Record<string, unknown>[]) {
+    if (!isSnowflake(entry?.id) || typeof entry.allow !== "string" || typeof entry.deny !== "string") return null;
+    try {
+      parsed.push({ id: entry.id, allow: BigInt(entry.allow), deny: BigInt(entry.deny) });
+    } catch {
+      return null;
+    }
+  }
+  return parsed;
+}
+
+const PERMISSIONS = {
+  view: BigInt(1) << BigInt(10),
+  send: BigInt(1) << BigInt(11),
+  embed: BigInt(1) << BigInt(14),
+  history: BigInt(1) << BigInt(16),
+  threads: BigInt(1) << BigInt(35),
+} as const;
+
+export type BotPermission = keyof typeof PERMISSIONS;
+export type BotChannelPermissions = Map<string, ReadonlySet<BotPermission>>;
+
+/**
+ * What Muel itself may do in each channel, or null when Discord could not say.
+ * Same order as Discord: roles, then the channel's @everyone, role and member
+ * overwrites; Administrator and a hidden channel override the rest.
+ */
+export async function fetchBotChannelPermissions(
+  config: AdminConfig,
+  guildId: string,
+  bot: Extract<BotGuildCheck, { status: "verified" }>,
+): Promise<BotChannelPermissions | null> {
+  if (!config.botToken || !bot.channelsKnown) return null;
+  const auth = `Bot ${config.botToken}`;
+  const self = await discordGet<{ id?: unknown }>(auth, "/users/@me");
+  if (!self.ok || !isSnowflake(self.data.id)) return null;
+  const selfId = self.data.id;
+  const member = await discordGet<{ roles?: unknown }>(auth, `/guilds/${guildId}/members/${selfId}`);
+  if (!member.ok || !Array.isArray(member.data.roles)) return null;
+  const roleIds = member.data.roles.filter(isSnowflake);
+
+  const byRole = new Map(bot.roles.map((role) => [role.id, role.permissions]));
+  const everyone = byRole.get(guildId);
+  if (everyone === undefined || roleIds.some((id) => !byRole.has(id))) return null;
+  const base = roleIds.reduce((bits, id) => bits | byRole.get(id)!, everyone);
+
+  const names = Object.keys(PERMISSIONS) as BotPermission[];
+  const result: BotChannelPermissions = new Map();
+  for (const channel of bot.channels) {
+    const overwrites = bot.overwrites.get(channel.id);
+    if (!overwrites) continue; // unknown for this channel: callers fail closed
+    let bits = base;
+    if ((base & PERMISSION_ADMINISTRATOR) !== BigInt(0)) {
+      result.set(channel.id, new Set(names));
+      continue;
+    }
+    const apply = (rows: PermissionOverwrite[]) => {
+      const deny = rows.reduce((sum, row) => sum | row.deny, BigInt(0));
+      const allow = rows.reduce((sum, row) => sum | row.allow, BigInt(0));
+      bits = (bits & ~deny) | allow;
+    };
+    apply(overwrites.filter((row) => row.id === guildId));
+    apply(overwrites.filter((row) => roleIds.includes(row.id)));
+    apply(overwrites.filter((row) => row.id === selfId));
+    const visible = (bits & PERMISSIONS.view) !== BigInt(0);
+    result.set(
+      channel.id,
+      new Set(visible ? names.filter((name) => (bits & PERMISSIONS[name]) !== BigInt(0)) : []),
+    );
+  }
+  return result;
+}
+
+/**
+ * Invite link with only what the three features use. With a guild id, Discord
+ * preselects that server; nothing is installed until the admin confirms there.
+ */
+export function botInviteUrl(config: AdminConfig, guildId?: string): string {
+  const permissions = Object.values(PERMISSIONS).reduce((sum, bit) => sum | bit, BigInt(0));
+  const url = new URL("https://discord.com/oauth2/authorize");
+  url.search = new URLSearchParams({
+    client_id: config.clientId,
+    scope: "bot applications.commands",
+    permissions: permissions.toString(),
+    ...(guildId ? { guild_id: guildId, disable_guild_select: "true" } : {}),
+  }).toString();
+  return url.href;
 }
 
 // ── Route helpers ───────────────────────────────────────────────────────────
@@ -601,7 +759,7 @@ export function isSameOrigin(req: NextRequest): boolean {
  * variants all fall back, so this can never become an open redirect.
  */
 export function safeReturnTo(value: string | null): string {
-  if (!value) return "/admin";
+  if (!value || value.length > 256) return "/admin";
   if (value === "/admin" || value.startsWith("/admin?") || value.startsWith("/admin#")) {
     return value;
   }

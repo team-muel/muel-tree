@@ -35,6 +35,13 @@ export default function MuelAdminPage() {
         </div>
       </header>
       <div className="mx-auto max-w-6xl px-5 pb-16 pt-8 sm:px-8 sm:pt-12">
+        <section aria-labelledby="panel-title" className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-ink/15 bg-white p-6 sm:px-10">
+          <div>
+            <h2 id="panel-title" className="text-xl font-bold">서버 관리 패널이 열렸어요</h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink/75">Discord로 로그인해 환영 인사, 오늘의 질문, 반복 공지를 바꿀 수 있어요.</p>
+          </div>
+          <Link href="/admin" className="rounded-full bg-ink px-6 py-3 text-sm font-semibold text-white transition hover:bg-ink/80">관리 패널 열기</Link>
+        </section>
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           <section aria-labelledby="admin-title" className="rounded-3xl bg-linear-to-br from-[#a2e61d] to-[#ffde90] p-7 sm:p-10">
             <p className="text-xs font-semibold uppercase tracking-widest text-ink/65">Management / Preview</p>
