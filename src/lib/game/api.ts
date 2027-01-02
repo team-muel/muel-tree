@@ -190,12 +190,13 @@ export type PacePatch = { preset?: string; overrides?: Record<string, number> };
 
 export async function updateMatchSettings(
   matchId: string,
-  settings: { neutral?: NeutralMode; pace?: PacePatch },
+  settings: { neutral?: NeutralMode; pace?: PacePatch; aiDialogue?: boolean },
   gameJwt: string,
 ): Promise<{ success: boolean; match: MatchSummary }> {
   const patch: Record<string, unknown> = { matchId };
   if (settings.neutral !== undefined) patch.neutral = settings.neutral;
   if (settings.pace !== undefined) patch.pace = settings.pace;
+  if (settings.aiDialogue !== undefined) patch.aiDialogue = settings.aiDialogue;
   return postJson<Record<string, unknown>, { success: boolean; match: MatchSummary }>(
     "match-settings",
     patch,
