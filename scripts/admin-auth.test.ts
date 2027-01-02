@@ -1289,3 +1289,38 @@ test("bot settings: moving an announcement to a time that just passed does not p
   assert.equal((await change(cookie, { ...update, hour: 16, expectedUpdatedAt: stored.updated_at })).status, 200);
   assert.equal(run.attempts, 3);
 });
+
+test("bot settings: concurrent announcement update conflict (409) does not write a skip row", async t => {
+  withBotToken(t);
+  // Saturday 2027-01-02 16:10 in Seoul.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
+  const db = new FakeDb();
+  const discord = botDiscord();
+  let raced = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "discord.com") return discord(url, init);
+    if (url.hostname === "db.invalid") {
+      // Simulate another writer updating the row after readAnnouncement (GET)
+      // and before the optimistic-lock UPDATE (PATCH).
+      if (req.method === "PATCH" && url.pathname.endsWith("/muel_announcements") && !raced) {
+        raced = true;
+        const row = db.rows("muel_announcements").find((r) => r.id === 8);
+        if (row) row.updated_at = "2027-01-02T07:09:59.000000+00:00";
+      }
+      return db.handle(req);
+    }
+    throw new Error(`unexpected fetch ${url.hostname}${url.pathname}`);
+  });
+  const { cookie } = await sessionCookie();
+  const stored = { id: 8, guild_id: ADMIN_GUILD, channel_id: CHANNEL_ID, title: null, body: "old", days_mask: 127, post_hour: 20, post_minute: 0, timezone: "Asia/Seoul", mention_role_id: null, enabled: true, updated_at: STORED_AT };
+  db.rows("muel_announcements").push(stored);
+
+  const res = await change(cookie, {
+    kind: "announcement.update", id: 8, ...announcement, daysMask: 127, hour: 16, expectedUpdatedAt: STORED_AT,
+  });
+  assert.equal(raced, true);
+  assert.deepEqual(res, { status: 409, body: { error: "conflict" } });
+  assert.equal(db.rows("muel_scheduled_runs").length, 0);
+});

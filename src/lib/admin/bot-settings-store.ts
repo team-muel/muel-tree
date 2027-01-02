@@ -158,13 +158,13 @@ async function updateAnnouncement(
   expectedUpdatedAt: string,
   values: Record<string, unknown>,
 ) {
-  const skip = occurrenceToSkip(ruleOf(before, before.timeZone), ruleOf(after, before.timeZone), Date.now());
-  if (skip) await skipOccurrence(guildId, before, skip);
   const { data, error } = await getServerSupabase().from(ANNOUNCEMENTS)
     .update({ ...values, updated_at: new Date().toISOString() })
     .eq("guild_id", guildId).eq("id", before.id).eq("updated_at", expectedUpdatedAt).select("id");
   check(error, "update announcement");
   if (!data?.length) throw new BotSettingsConflict();
+  const skip = occurrenceToSkip(ruleOf(before, before.timeZone), ruleOf(after, before.timeZone), Date.now());
+  if (skip) await skipOccurrence(guildId, before, skip);
 }
 
 async function createAnnouncement(guildId: string, actorId: string, values: Record<string, unknown>) {
