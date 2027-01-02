@@ -89,6 +89,7 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
   const [leavePending, setLeavePending] = useState(false);
   const [neutralPending, setNeutralPending] = useState(false);
   const [dialoguePending, setDialoguePending] = useState(false);
+  const [dialogueConfirmed, setDialogueConfirmed] = useState<{ matchId: string; previousSettings: MatchSummary['settings']; value: boolean } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const [aiRemoving, setAiRemoving] = useState<string | null>(null);
@@ -113,13 +114,18 @@ export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, 
   const openSeats = mercenaryCapacity(seatedPlayers.length, seatedPlayers.filter((p) => p.isAi).length, maxPlayers);
   const canInviteAi = !!isHost && openSeats > 0;
 
-  const aiDialogue = match.settings.aiDialogue === undefined || match.settings.aiDialogue === true;
+  const serverDialogue = match.settings.aiDialogue === undefined || match.settings.aiDialogue === true;
+  const aiDialogue = dialogueConfirmed?.matchId === match.id && match.settings === dialogueConfirmed.previousSettings
+    ? dialogueConfirmed.value : serverDialogue;
   async function setDialogue(enabled: boolean) {
     if (!gameJwt || !match.id || !isHost || dialoguePending || neutralPending || enabled === aiDialogue) return;
     setActionError(null);
     setDialoguePending(true);
     try {
-      await updateMatchSettings(match.id, { aiDialogue: enabled }, gameJwt);
+      const result = await updateMatchSettings(match.id, { aiDialogue: enabled }, gameJwt);
+      const confirmed = result.match.settings.aiDialogue;
+      if (confirmed !== enabled) throw new Error("AI 용병 대화 설정을 확인하지 못했어요.");
+      setDialogueConfirmed({ matchId: match.id, previousSettings: match.settings, value: confirmed });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "설정 변경 실패");
     } finally {
