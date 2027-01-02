@@ -403,7 +403,7 @@ function GameShell({ session }: { session: ActivitySession }) {
   if (match.status === "lobby") {
     return (
       <GameFrame status="lobby" keyArt="dim">
-        <LobbyPhase session={session} match={match} players={lobbyPlayers} myPlayer={myPlayer} gameJwt={gameJwt} onLeave={returnToLanding} />
+        <LobbyPhase session={session} match={match} players={lobbyPlayers} seatedPlayers={players} myPlayer={myPlayer} gameJwt={gameJwt} onLeave={returnToLanding} />
       </GameFrame>
     );
   }

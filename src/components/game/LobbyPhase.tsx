@@ -29,12 +29,15 @@ import { BottomSheet } from "@/components/game/ui/BottomSheet";
 import { SettingsSheet } from "@/components/game/ui/SettingsSheet";
 import { PaceSettings } from "@/components/game/ui/PaceSettings";
 import { RoleCodex } from "@/components/game/ui/RoleCodex";
+import { mercenaryCapacity } from "@/lib/game/ai-mark";
 import { useDisplay } from "@/lib/game/display";
 
 type LobbyPhaseProps = {
   session: ActivitySession;
   match: MatchSummary;
   players: PlayerSummary[];
+  /** Unfiltered DB snapshot for server-equivalent capacity; Discord presence is visual only. */
+  seatedPlayers?: PlayerSummary[];
   myPlayer: PlayerSummary | null;
   gameJwt: string;
   onLeave: () => void | Promise<void>;
@@ -77,7 +80,7 @@ function hostName(players: PlayerSummary[], hostUserId: string | null): string {
 }
 
 // session 은 시그니처 호환을 위해 props 에 남아 있다 (내 정보는 myPlayer/무대 토큰이 표시).
-export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: LobbyPhaseProps) {
+export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, gameJwt, onLeave }: LobbyPhaseProps) {
   const [readyPending, setReadyPending] = useState(false);
   const [startPending, setStartPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -106,7 +109,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
 
   // AI 용병 (ADR-005) — 빈자리를 채운다.
   const aiPlayers = players.filter((p) => p.isAi);
-  const openSeats = Math.max(0, maxPlayers - total);
+  const openSeats = mercenaryCapacity(seatedPlayers.length, seatedPlayers.filter((p) => p.isAi).length, maxPlayers);
   const canInviteAi = !!isHost && openSeats > 0;
 
   // 중립(파스아) 등장 모드 (M3-1, 결정 잠금 #2). auto = 존재를 알 수 없는 확률 등장.
@@ -228,7 +231,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
             <span className="text-xs text-white/40">{aiPlayers.length}명</span>
           </div>
           <p className="mt-1 text-xs leading-5 text-white/40">
-            사람이 부족할 때 자리를 채웁니다. 혼자여도 빈자리를 모두 채우면 바로 시작할 수 있어요.
+            혼자서는 최대 11명, 사람 둘 이상이면 최대 3명의 용병을 데려올 수 있어요.
           </p>
           {aiPlayers.length > 0 ? (
             <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
@@ -254,7 +257,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
             onClick={() => addAi(openSeats)}
             className="mt-2 w-full rounded-md border border-indigo-300/25 bg-indigo-400/10 px-3 py-2 text-sm text-indigo-100 transition-colors hover:bg-indigo-400/15 disabled:opacity-40"
           >
-            {aiPending ? "데려오는 중..." : openSeats === 0 ? "자리가 가득 찼어요" : `빈자리 모두 채우기 (${openSeats}명)`}
+            {aiPending ? "데려오는 중..." : openSeats === 0 ? "더 영입할 수 없어요" : `빈자리 모두 채우기 (${openSeats}명)`}
           </button>
           <div className="mt-1.5 flex gap-1.5">
             <button type="button" disabled={!gameJwt || !canInviteAi || aiPending || aiRemoving !== null} onClick={() => addAi(1)} className="flex-1 rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/60 disabled:opacity-40">한 명만 데려오기</button>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { phaseCountdown, noteServerTime, resetServerTime, serverOffsetMs, overdueRefetchDelayMs } from "../src/lib/game/phase-clock";
-import { aiMark } from "../src/lib/game/ai-mark";
+import { aiMark, mercenaryCapacity } from "../src/lib/game/ai-mark";
 test("server deadline only yields display states", () => {
   assert.deepEqual(phaseCountdown(10000, 9000, 0), { stage: "running", leftSec: 1 });
   assert.deepEqual(phaseCountdown(10000, 10000, 0), { stage: "closing", leftSec: 0 });
@@ -24,4 +24,13 @@ test("mercenary marks are numbered and distinct", () => {
   const marks = Array.from({length: 11}, (_, i) => aiMark("용병 " + (i + 1)));
   assert.deepEqual(marks.map(m => m.glyph), Array.from({length: 11}, (_, i) => String(i+1)));
   assert.equal(new Set(marks.map(m => m.bg)).size, 11);
+});
+
+test("solo and multi-human caps mirror server contract", () => {
+  assert.equal(mercenaryCapacity(1, 0, 12), 11);
+  assert.equal(mercenaryCapacity(2, 0, 12), 3);
+  assert.equal(mercenaryCapacity(5, 3, 12), 0);
+  assert.equal(mercenaryCapacity(12, 11, 12), 0);
+  assert.equal(mercenaryCapacity(7, 6, 12), 5);
+  assert.equal(mercenaryCapacity(0, 0, 12), 0);
 });
