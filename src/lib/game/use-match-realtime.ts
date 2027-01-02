@@ -205,6 +205,11 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
     };
     document.addEventListener("visibilitychange", catchUp);
     window.addEventListener("online", catchUp);
+    // A quiet Realtime connection must not leave lobby/player state stale. Also bridges
+    // staged publication changes; visible-view reads remain the only source of player rows.
+    const playerPoll = setInterval(() => {
+      if (document.visibilityState === "visible") void readPlayers();
+    }, 15_000);
     void refreshAll();
 
     return () => {
@@ -213,6 +218,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
       refreshAllRef.current = null;
       document.removeEventListener("visibilitychange", catchUp);
       window.removeEventListener("online", catchUp);
+      clearInterval(playerPoll);
       void supabase.removeChannel(channel);
       clearGameSupabase();
     };
