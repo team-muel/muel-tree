@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { finishWebOAuth } from "@/lib/muel-web-admin-contract";
 import {
   AdminAuthStoreFull,
+  AdminAuthPayloadTooLarge,
   AdminAuthStoreUnavailable,
   AdminUserProfile,
   createSupabaseAdminAuthStore,
@@ -111,6 +112,7 @@ export async function GET(req: NextRequest) {
           await store.createSession(sessionId, { ...session, user: state.profile });
         } catch (error) {
           if (error instanceof AdminAuthStoreUnavailable) state.failure = "auth_store_unavailable";
+          if (error instanceof AdminAuthPayloadTooLarge) state.failure = "auth_payload_too_large";
           if (error instanceof AdminAuthStoreFull) {
             state.failure = error.scope === "account" ? "too_many_sessions" : "login_busy";
           }

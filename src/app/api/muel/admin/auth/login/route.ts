@@ -3,6 +3,8 @@ import { createWindowLimiter } from "@/lib/admin/login-limit";
 import { startWebOAuth } from "@/lib/muel-web-admin-contract";
 import {
   AdminAuthStoreFull,
+  AdminAuthPayloadTooLarge,
+  recordRefusal,
   AdminAuthStoreUnavailable,
   createSupabaseAdminAuthStore,
 } from "@/lib/admin/auth-store";
@@ -65,6 +67,7 @@ export async function GET(req: NextRequest) {
     return res;
   };
   if (!allowStart(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown")) {
+    recordRefusal("pending", "source_local");
     return fail("login_busy");
   }
 
@@ -80,6 +83,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     if (error instanceof AdminAuthStoreFull) return fail("login_busy");
+    if (error instanceof AdminAuthPayloadTooLarge) return fail("auth_payload_too_large");
     if (error instanceof AdminAuthStoreUnavailable) return fail("auth_store_unavailable");
     throw error;
   }
