@@ -1325,3 +1325,35 @@ test("bot settings: recurring notices default to preparing, all mutation kinds a
   assert.equal(qotd.status, 200);
   assert.equal(qotd.body.features.announcementsEditable, false);
 });
+
+test("auth sealed admission bounds: worst-case escaping fits both approved caps and refusal reasons stay separate", async t => {
+  const { sealAdminTransaction, sealAdminSession, createSupabaseAdminAuthStore, AdminAuthPayloadTooLarge } = await import("../src/lib/admin/auth-store");
+  const { createOpaqueId } = await import("../src/lib/admin/seal");
+  const secret = "test-only-secret-0123456789abcdef";
+  const pending = {
+    state: "x".repeat(43), verifier: "x".repeat(43), clientId: "1".repeat(22),
+    redirectUri: "x".repeat(1024), returnTo: "\0".repeat(256), expiresAt: Number.MAX_SAFE_INTEGER,
+  };
+  const session = {
+    actorId: "1".repeat(22), accessToken: "x".repeat(4096), expiresAt: Number.MAX_SAFE_INTEGER,
+    user: { id: "1".repeat(22), username: "\0".repeat(64), globalName: "\0".repeat(64), avatar: "x".repeat(128) },
+  };
+  assert.equal(Buffer.byteLength(sealAdminTransaction(secret, pending)), 3731);
+  assert.equal(Buffer.byteLength(sealAdminSession(secret, session)), 6914);
+  assert.throws(() => sealAdminTransaction(secret, { ...pending, redirectUri: pending.redirectUri + "x" }), AdminAuthPayloadTooLarge);
+  assert.throws(() => sealAdminSession(secret, { ...session, user: { ...session.user, globalName: session.user.globalName + "\0" } }), AdminAuthPayloadTooLarge);
+  let calls = 0;
+  let status = "ok";
+  const events: unknown[] = [];
+  t.mock.method(console, "info", (_message: string, value: unknown) => { events.push(value); });
+  const store = createSupabaseAdminAuthStore(secret, {
+    rpc: async () => { calls++; return { data: status, error: null }; },
+  } as never);
+  await assert.rejects(store.createSession(createOpaqueId(), { ...session, accessToken: "\\".repeat(4096) }), AdminAuthPayloadTooLarge);
+  assert.equal(calls, 0, "oversized payload must not be sealed/admitted");
+  for (const refusal of ["payload_too_large", "full", "account_full", "duplicate", "invalid"]) {
+    status = refusal;
+    await assert.rejects(store.createSession(createOpaqueId(), { ...session, expiresAt: Date.now() + 60_000 }));
+  }
+  assert.deepEqual(events, ["byte", "byte", "global", "account", "duplicate", "invalid"].map(reason => ({ kind: "session", reason, count: 1 })));
+});

@@ -26,6 +26,21 @@ import type { WebAdminSession, WebOAuthTransaction } from "@/lib/muel-web-admin-
 import { getServerSupabase } from "@/lib/server-supabase";
 import { accountLabel, hashOpaque, sealValue, unsealValue } from "@/lib/admin/seal";
 
+export type AdmissionKind = "pending" | "session";
+export type AdmissionRefusal = "byte" | "global" | "account" | "source_local" | "invalid" | "duplicate" | "unavailable";
+
+/** Count-only structured events: aggregate by kind/reason, never emit tokens, IDs or source values. */
+export function recordRefusal(kind: AdmissionKind, reason: AdmissionRefusal) {
+  console.info("[admin-auth] admission_refused", { kind, reason, count: 1 });
+}
+
+export class AdminAuthPayloadTooLarge extends Error {
+  constructor() {
+    super("admin auth payload too large");
+    this.name = "AdminAuthPayloadTooLarge";
+  }
+}
+
 export class AdminAuthStoreUnavailable extends Error {
   constructor() {
     super("admin auth store unavailable");
@@ -53,6 +68,59 @@ export type StoredTransaction = WebOAuthTransaction & { returnTo: string };
 
 /** Server-side session record. No refresh token is ever stored. */
 export type StoredSession = WebAdminSession & { user: AdminUserProfile };
+
+// Bounds include JSON quotes and any escaping; checking raw string length
+// alone undercounts NUL/control chars, quotes, backslashes and surrogates.
+// Explicit projection prevents extra upstream object keys from being sealed.
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+function boundedString(value: string, max: number) {
+  if (typeof value !== "string" || jsonBytes(value) > max) throw new AdminAuthPayloadTooLarge();
+  return value;
+}
+function optionalString(value: string | null, max: number) {
+  return value === null ? null : boundedString(value, max);
+}
+function boundedTime(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new AdminAuthStoreUnavailable();
+  return value;
+}
+export const ADMIN_AUTH_SEALED_LIMITS = { pending: 4096, session: 8192 } as const;
+
+export function sealAdminTransaction(secret: string, tx: StoredTransaction) {
+  return sealChecked(secret, "pending", {
+    state: boundedString(tx.state, 45),
+    verifier: boundedString(tx.verifier, 45),
+    clientId: boundedString(tx.clientId, 24),
+    redirectUri: boundedString(tx.redirectUri, 1026),
+    returnTo: boundedString(tx.returnTo, 1538),
+    expiresAt: boundedTime(tx.expiresAt),
+  });
+}
+
+export function sealAdminSession(secret: string, session: StoredSession) {
+  return sealChecked(secret, "session", {
+    actorId: boundedString(session.actorId, 24),
+    accessToken: boundedString(session.accessToken, 4098),
+    expiresAt: boundedTime(session.expiresAt),
+    user: {
+      id: boundedString(session.user.id, 24),
+      username: boundedString(session.user.username, 386),
+      globalName: optionalString(session.user.globalName, 386),
+      avatar: optionalString(session.user.avatar, 130),
+    },
+  });
+}
+
+function sealChecked(secret: string, kind: AdmissionKind, payload: object) {
+  // GCM: 12-byte IV ->16 chars, 16-byte tag ->22 chars, 2 dots;
+  // unpadded base64url ciphertext has ceil(4*n/3) chars for n plaintext bytes.
+  if (40 + Math.ceil(4 * jsonBytes(payload) / 3) > ADMIN_AUTH_SEALED_LIMITS[kind]) {
+    throw new AdminAuthPayloadTooLarge();
+  }
+  const sealed = sealValue(secret, payload);
+  if (Buffer.byteLength(sealed) > ADMIN_AUTH_SEALED_LIMITS[kind]) throw new AdminAuthPayloadTooLarge();
+  return sealed;
+}
 
 export interface AdminAuthStore {
   createTransaction(handle: string, transaction: StoredTransaction): Promise<void>;
@@ -87,20 +155,25 @@ export function createSupabaseAdminAuthStore(
     }
   };
 
-  async function admit(fn: string, args: Record<string, string>) {
+  async function admit(kind: AdmissionKind, fn: string, args: Record<string, string>) {
     const { data, error } = await client().rpc(fn, args);
     if (!error && data === "ok") return;
-    if (!error && data === "full") throw new AdminAuthStoreFull("all");
-    if (!error && data === "account_full") throw new AdminAuthStoreFull("account");
+    if (!error && data === "full") { recordRefusal(kind, "global"); throw new AdminAuthStoreFull("all"); }
+    if (!error && data === "account_full") { recordRefusal(kind, "account"); throw new AdminAuthStoreFull("account"); }
+    if (!error && data === "payload_too_large") { recordRefusal(kind, "byte"); throw new AdminAuthPayloadTooLarge(); }
+    recordRefusal(kind, !error && data === "invalid" ? "invalid" : !error && data === "duplicate" ? "duplicate" : "unavailable");
     throw new AdminAuthStoreUnavailable();
   }
 
   return {
     async createTransaction(handle, transaction) {
-      await admit("muel_admin_auth_admit_transaction", {
+      let payload: string;
+      try { payload = sealAdminTransaction(secret, transaction); }
+      catch (error) { recordRefusal("pending", error instanceof AdminAuthPayloadTooLarge ? "byte" : "invalid"); throw error; }
+      await admit("pending", "muel_admin_auth_admit_transaction", {
         p_handle_hash: hashOpaque(handle),
         p_state_hash: hashOpaque(transaction.state),
-        p_payload: sealValue(secret, transaction),
+        p_payload: payload,
         p_expires_at: new Date(transaction.expiresAt).toISOString(),
       });
     },
@@ -131,10 +204,13 @@ export function createSupabaseAdminAuthStore(
     },
 
     async createSession(sessionId, session) {
-      await admit("muel_admin_auth_admit_session", {
+      let payload: string;
+      try { payload = sealAdminSession(secret, session); }
+      catch (error) { recordRefusal("session", error instanceof AdminAuthPayloadTooLarge ? "byte" : "invalid"); throw error; }
+      await admit("session", "muel_admin_auth_admit_session", {
         p_session_id_hash: hashOpaque(sessionId),
         p_account_hash: accountLabel(secret, session.actorId),
-        p_payload: sealValue(secret, session),
+        p_payload: payload,
         p_expires_at: new Date(session.expiresAt).toISOString(),
       });
     },

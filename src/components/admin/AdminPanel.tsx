@@ -30,6 +30,7 @@ const LOGIN_ERROR: Record<string, string> = {
   invalid_issuer: "로그인 응답을 확인하지 못했어요. 다시 시도해 주세요.",
   exchange_failed: "로그인을 마치지 못했어요. 다시 시도해 주세요.",
   not_configured: "관리 패널이 아직 준비되지 않았어요.",
+  auth_payload_too_large: "로그인 정보가 저장 한도를 넘었어요. 관리자에게 문의해 주세요.",
   auth_store_unavailable: "로그인을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
   login_busy: "지금 로그인이 몰려 있어요. 5분쯤 뒤에 다시 시도해 주세요.",
   too_many_sessions: "이 계정으로 이미 두 곳에서 로그인했어요. 한 곳에서 로그아웃하거나 30분 뒤에 다시 시도해 주세요.",

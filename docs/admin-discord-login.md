@@ -353,3 +353,10 @@ auth, or privacy-hold path is modified. The only shared-code touchpoints
 are read-only imports (`getServerSupabase`, `zod`, the web contract).
 Rollback = remove the routes; stored settings rows are inert
 configuration and auth rows expire on their own.
+
+
+### Auth admission bounds (pre-seal)
+
+Field caps are UTF-8 JSON-encoded byte counts including quotes/escapes, not raw characters. Pending: state/verifier 45 each, clientId 24, redirectUri 1026, returnTo 1538, expiresAt 16 numeric digits. The redirect and return path retain their existing validation. Session: actorId/user.id 24 each, accessToken 4098, username/globalName 386 each (nullable globalName), avatar 130 (nullable), expiresAt 16 numeric digits. Fixed-schema projection excludes extra fields. No truncation of tokens or state. Worst-case JSON payloads are 2,768/5,155 bytes; GCM 12-byte IV + 16-byte tag + two delimiters and unpadded base64url expansion yield 3,731/6,914 bytes, below approved 4/8 KiB caps. Both predicted and actual sealed length are checked before RPC.
+
+Admission refusals emit count-only structured events by kind/reason, distinguishing byte, global row, account row, local source throttling, duplicate, invalid and unavailable. No identifiers, tokens, source values or payload enter these events. The existing raw-forwarded-header limiter is process-local (8 starts per 5 minutes), **not** a durable or verified source admission guarantee. Durable source limit 4/pseudonym treatment remains an activation gate requiring separate decision; no new source values are stored or processed by this change. Production retention/aggregation of count events and the first 7-day review remain operational verification tasks.
