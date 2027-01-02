@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { noteServerTime, overdueRefetchDelayMs, serverOffsetMs } from "@/lib/game/phase-clock";
+import { noteServerTime, overdueRefetchDelayMs, resetServerTime, serverOffsetMs } from "@/lib/game/phase-clock";
 import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { clearGameSupabase, getGameSupabase } from "@/lib/game/client";
 
@@ -47,6 +47,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
     if (!gameJwt || !matchId) return;
 
     let cancelled = false;
+    resetServerTime();
     const supabase = getGameSupabase(gameJwt);
 
     async function refreshPlayers() {
@@ -73,7 +74,9 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
       }
     }
 
+    let bufferedEvents: Map<string, MatchEvent> | null = null;
     async function refreshEvents() {
+      bufferedEvents = new Map();
       const { data, error } = await supabase
         .schema("mafia")
         .from("match_events")
@@ -81,8 +84,12 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
         .eq("match_id", matchId)
         .order("created_at", { ascending: false })
         .limit(20);
+      const pending = bufferedEvents;
+      bufferedEvents = null;
       if (!cancelled && !error) {
-        setEvents((data ?? []) as MatchEvent[]);
+        const merged = new Map(((data ?? []) as MatchEvent[]).map((row) => [row.id, row]));
+        for (const row of pending?.values() ?? []) merged.set(row.id, row);
+        setEvents([...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 20));
       }
     }
 
@@ -111,12 +118,29 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
       // A temporarily absent open phase means server aggregation is in progress.
     }
 
-    let refreshInFlight: Promise<unknown> | null = null;
-    const refreshAll = () => {
-      if (refreshInFlight) return refreshInFlight;
-      refreshInFlight = Promise.all([refreshMatch(), refreshPlayers(), refreshEvents(), refreshPhase()]).finally(() => { refreshInFlight = null; });
-      return refreshInFlight;
+    // Serialize each read independently; changes arriving mid-flight force a trailing read.
+    // A transient rejection neither escapes the realtime callback nor disables future refreshes.
+    const coalesced = (read: () => Promise<void>) => {
+      let running: Promise<void> | null = null;
+      let dirty = false;
+      return () => {
+        dirty = true;
+        if (!running) running = (async () => {
+          try {
+            while (dirty && !cancelled) {
+              dirty = false;
+              try { await read(); } catch { /* Next event or overdue poll retries. */ }
+            }
+          } finally { running = null; }
+        })();
+        return running;
+      };
     };
+    const readMatch = coalesced(refreshMatch);
+    const readPlayers = coalesced(refreshPlayers);
+    const readEvents = coalesced(refreshEvents);
+    const readPhase = coalesced(refreshPhase);
+    const refreshAll = () => Promise.all([readMatch(), readPlayers(), readEvents(), readPhase()]);
     refreshAllRef.current = refreshAll;
 
     const channel = supabase
@@ -125,8 +149,9 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
         "postgres_changes",
         { event: "*", schema: "mafia", table: "matches", filter: `id=eq.${matchId}` },
         (payload) => {
+          if (cancelled) return;
           noteServerTime(payload.commit_timestamp);
-          void Promise.all([refreshMatch(), refreshPhase()]);
+          if (!cancelled) void Promise.all([readMatch(), readPhase()]);
         },
       )
       .on(
@@ -138,7 +163,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
           filter: `match_id=eq.${matchId}`,
         },
         () => {
-          void refreshPlayers();
+          if (!cancelled) void readPlayers();
         },
       )
       .on(
@@ -152,6 +177,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
         (payload) => {
           noteServerTime(payload.commit_timestamp);
           const row = payload.new as MatchEvent;
+          bufferedEvents?.set(row.id, row);
           setEvents((current) => current.some((e) => e.id === row.id) ? current : [row, ...current].slice(0, 20));
         },
       )
@@ -165,7 +191,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
         },
         (payload) => {
           noteServerTime(payload.commit_timestamp);
-          void refreshPhase();
+          if (!cancelled) void readPhase();
         },
       )
       .subscribe((status) => {
@@ -183,6 +209,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
 
     return () => {
       cancelled = true;
+      resetServerTime();
       refreshAllRef.current = null;
       document.removeEventListener("visibilitychange", catchUp);
       window.removeEventListener("online", catchUp);
