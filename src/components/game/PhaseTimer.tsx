@@ -1,5 +1,6 @@
 "use client";
 
+import { phaseCountdown } from "@/lib/game/phase-clock";
 import { useSecondClock } from "@/lib/second-clock";
 
 /**
@@ -20,22 +21,18 @@ export function PhaseTimer({
   const now = useSecondClock(Number.isFinite(target));
   if (Number.isNaN(target) || now === null) return null;
 
-  const left = Math.max(0, Math.ceil((target - now) / 1000));
+  const { stage, leftSec: left } = phaseCountdown(target, now);
   const mm = Math.floor(left / 60);
   const ss = left % 60;
-  // 만료(left<=0): 서버 크론이 곧 전환을 수행한다. 정지로 보이지 않게 펄스 점 + "곧 전환 중"
-  // 으로 살아있음을 보인다(타이머가 0에서 멈춘 듯한 "멈췄나?" 오해 방지).
-  const transitioning = left <= 0;
-  // 만료 후엔 서버 크론이 전환을 수행할 때까지 잠깐 대기한다. 정지로 보이지 않게 경과 초를
-  // 함께 보여 "처리 중 · 곧 끝남"을 시각화한다(멈춘 듯한 오해 방지, #3).
-  const overdueSec = transitioning ? Math.max(0, Math.floor((now - target) / 1000)) : 0;
-  const display = transitioning ? `전환 중… ${overdueSec}s` : mm > 0 ? `${mm}:${String(ss).padStart(2, "0")}` : `${ss}초`;
+  const transitioning = stage !== "running";
+  const closing = stage === "waiting" ? "다음 단계 기다리는 중" : "결과 집계 중";
+  const display = transitioning ? `${closing}…` : mm > 0 ? `${mm}:${String(ss).padStart(2, "0")}` : `${ss}초`;
   const urgent = left > 0 && left <= 10;
 
   return (
     <div
       role="timer"
-      aria-label={transitioning ? `${label ? label + " " : ""}곧 전환 중` : `${label ? label + " " : ""}남은 시간 ${left}초`}
+      aria-label={transitioning ? `${label ? label + " " : ""}${closing}` : `${label ? label + " " : ""}남은 시간 ${left}초`}
       className={`pointer-events-none inline-flex select-none items-center gap-2 rounded-full border px-3 py-1 font-mono text-sm tabular-nums shadow-lg backdrop-blur-sm ${
         urgent
           ? "border-red-500/40 bg-red-950/50 text-red-200"
