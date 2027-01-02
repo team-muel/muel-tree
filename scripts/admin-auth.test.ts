@@ -1332,22 +1332,32 @@ test("auth sealed admission bounds: worst-case escaping fits both approved caps 
   const secret = "test-only-secret-0123456789abcdef";
   const pending = {
     state: "x".repeat(43), verifier: "x".repeat(43), clientId: "1".repeat(22),
-    redirectUri: "x".repeat(1024), returnTo: "\0".repeat(256), expiresAt: Number.MAX_SAFE_INTEGER,
+    redirectUri: "x".repeat(1024), returnTo: "\0".repeat(256), expiresAt: 8_640_000_000_000_000,
   };
   const session = {
-    actorId: "1".repeat(22), accessToken: "x".repeat(4096), expiresAt: Number.MAX_SAFE_INTEGER,
+    actorId: "1".repeat(22), accessToken: "x".repeat(4096), expiresAt: 8_640_000_000_000_000,
     user: { id: "1".repeat(22), username: "\0".repeat(64), globalName: "\0".repeat(64), avatar: "x".repeat(128) },
   };
   assert.equal(Buffer.byteLength(sealAdminTransaction(secret, pending)), 3731);
   assert.equal(Buffer.byteLength(sealAdminSession(secret, session)), 6914);
   assert.throws(() => sealAdminTransaction(secret, { ...pending, redirectUri: pending.redirectUri + "x" }), AdminAuthPayloadTooLarge);
   assert.throws(() => sealAdminSession(secret, { ...session, user: { ...session.user, globalName: session.user.globalName + "\0" } }), AdminAuthPayloadTooLarge);
+  for (const key of ["state", "verifier", "clientId", "redirectUri", "returnTo"] as const) {
+    assert.throws(() => sealAdminTransaction(secret, { ...pending, [key]: pending[key] + "x" }), AdminAuthPayloadTooLarge);
+  }
+  for (const key of ["actorId", "accessToken"] as const) {
+    assert.throws(() => sealAdminSession(secret, { ...session, [key]: session[key] + "x" }), AdminAuthPayloadTooLarge);
+  }
+  for (const key of ["id", "username", "globalName", "avatar"] as const) {
+    assert.throws(() => sealAdminSession(secret, { ...session, user: { ...session.user, [key]: session.user[key] + "x" } }), AdminAuthPayloadTooLarge);
+  }
   let calls = 0;
   let status = "ok";
+  let rpcThrows = false;
   const events: unknown[] = [];
   t.mock.method(console, "info", (_message: string, value: unknown) => { events.push(value); });
   const store = createSupabaseAdminAuthStore(secret, {
-    rpc: async () => { calls++; return { data: status, error: null }; },
+    rpc: async () => { calls++; if (rpcThrows) throw new Error("synthetic private details"); return { data: status, error: null }; },
   } as never);
   await assert.rejects(store.createSession(createOpaqueId(), { ...session, accessToken: "\\".repeat(4096) }), AdminAuthPayloadTooLarge);
   assert.equal(calls, 0, "oversized payload must not be sealed/admitted");
@@ -1355,5 +1365,9 @@ test("auth sealed admission bounds: worst-case escaping fits both approved caps 
     status = refusal;
     await assert.rejects(store.createSession(createOpaqueId(), { ...session, expiresAt: Date.now() + 60_000 }));
   }
-  assert.deepEqual(events, ["byte", "byte", "global", "account", "duplicate", "invalid"].map(reason => ({ kind: "session", reason, count: 1 })));
+  await assert.rejects(store.createSession(createOpaqueId(), { ...session, expiresAt: Number.MAX_SAFE_INTEGER }));
+  await assert.rejects(store.createSession(createOpaqueId(), { ...session, accessToken: 123 as never }));
+  rpcThrows = true;
+  await assert.rejects(store.createSession(createOpaqueId(), { ...session, expiresAt: Date.now() + 60_000 }));
+  assert.deepEqual(events, ["byte", "byte", "global", "account", "duplicate", "invalid", "invalid", "invalid", "unavailable"].map(reason => ({ kind: "session", reason, count: 1 })));
 });

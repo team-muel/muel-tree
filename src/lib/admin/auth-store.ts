@@ -74,14 +74,15 @@ export type StoredSession = WebAdminSession & { user: AdminUserProfile };
 // Explicit projection prevents extra upstream object keys from being sealed.
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 function boundedString(value: string, max: number) {
-  if (typeof value !== "string" || jsonBytes(value) > max) throw new AdminAuthPayloadTooLarge();
+  if (typeof value !== "string") throw new AdminAuthStoreUnavailable();
+  if (jsonBytes(value) > max) throw new AdminAuthPayloadTooLarge();
   return value;
 }
 function optionalString(value: string | null, max: number) {
   return value === null ? null : boundedString(value, max);
 }
 function boundedTime(value: number) {
-  if (!Number.isSafeInteger(value) || value < 0) throw new AdminAuthStoreUnavailable();
+  if (!Number.isSafeInteger(value) || value < 0 || value > 8_640_000_000_000_000) throw new AdminAuthStoreUnavailable();
   return value;
 }
 export const ADMIN_AUTH_SEALED_LIMITS = { pending: 4096, session: 8192 } as const;
@@ -156,7 +157,10 @@ export function createSupabaseAdminAuthStore(
   };
 
   async function admit(kind: AdmissionKind, fn: string, args: Record<string, string>) {
-    const { data, error } = await client().rpc(fn, args);
+    let result;
+    try { result = await client().rpc(fn, args); }
+    catch { recordRefusal(kind, "unavailable"); throw new AdminAuthStoreUnavailable(); }
+    const { data, error } = result;
     if (!error && data === "ok") return;
     if (!error && data === "full") { recordRefusal(kind, "global"); throw new AdminAuthStoreFull("all"); }
     if (!error && data === "account_full") { recordRefusal(kind, "account"); throw new AdminAuthStoreFull("account"); }
