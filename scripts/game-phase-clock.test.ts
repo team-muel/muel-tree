@@ -34,3 +34,19 @@ test("solo and multi-human caps mirror server contract", () => {
   assert.equal(mercenaryCapacity(7, 6, 12), 5);
   assert.equal(mercenaryCapacity(0, 0, 12), 0);
 });
+
+// An inconclusive resolution is not proof of no existing match. Only a
+// successful null response may enter the listing/bootstrap branch.
+test("boot resolver errors cannot bypass the membership check into the lobby", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const page = await readFile("src/app/(activities)/game/page.tsx", "utf8");
+  const boot = page.split("async function bootGame()")[1].split("bootGame();")[0];
+  assert.match(boot, /if \(!channelId\)/);
+  assert.match(boot, /resolveMatch\(\s*\{ discordChannelId: channelId, instanceId \}/);
+  assert.match(boot, /if \(existing\) \{[\s\S]*setBoot\(\{ status: "ready" \}\);[\s\S]*else \{[\s\S]*await listMatches\(/);
+  assert.match(boot, /catch \(error\) \{[\s\S]*status: "error"/);
+  const errorUI = page.split('if (boot.status === "error")')[1].split('if (boot.status === "landing")')[0];
+  assert.match(errorUI, /다시 시도/);
+  assert.match(errorUI, /setRetryNonce/);
+  assert.doesNotMatch(errorUI, /returnToLanding|createGame|joinGame|로비 목록으로/);
+});
