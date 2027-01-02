@@ -86,7 +86,9 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
       }
     }
 
+    let phaseRequest = 0;
     async function refreshPhase() {
+      const request = ++phaseRequest;
       const { data, error } = await supabase
         .schema("mafia")
         .from("match_phases")
@@ -97,7 +99,7 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
         .order("started_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!cancelled && !error && data) {
+      if (!cancelled && request === phaseRequest && !error && data) {
         setCurrentPhase({
           phaseType: String(data.phase_type),
           phaseNumber: Number(data.phase_number),
@@ -192,18 +194,20 @@ export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) 
   const expectedEndedAt = currentPhase?.expectedEndedAt ?? null;
   useEffect(() => {
     const target = expectedEndedAt ? Date.parse(expectedEndedAt) : NaN;
-    if (!live || !Number.isFinite(target)) return;
+    if (!live || !matchId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let attempt = 0;
     const schedule = (delay: number) => {
       timer = setTimeout(async () => {
-        try { await refreshAllRef.current?.(); } finally {
+        try { await refreshAllRef.current?.(); } catch {
+          // A transient read failure must not stop later catch-up attempts.
+        } finally {
           if (!cancelled) schedule(overdueRefetchDelayMs(++attempt));
         }
       }, delay);
     };
-    schedule(Math.max(0, target - (Date.now() + serverOffsetMs())) + overdueRefetchDelayMs(0));
+    schedule((Number.isFinite(target) ? Math.max(0, target - (Date.now() + serverOffsetMs())) : 0) + overdueRefetchDelayMs(0));
     return () => { cancelled = true; clearTimeout(timer); };
   }, [matchId, expectedEndedAt, live]);
 

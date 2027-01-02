@@ -107,16 +107,19 @@ export function MatchChat({
 
     // Reconnect snapshot plus events arriving while the fetch is in flight.
     let generation = 0;
-    let buffered = new Map<string, ChatRow>();
+    let buffered: Map<string, ChatRow> | null = null;
     const loadChats = () => {
       const request = ++generation;
       buffered = new Map();
       let query = supabase.schema("mafia").from("match_chats").select("*").eq("match_id", matchId);
       if (channels && channels.length > 0) query = query.in("channel", channels);
       void query.order("created_at", { ascending: true }).then(({ data, error }) => {
-        if (cancelled || error || !data || request !== generation) return;
+        if (cancelled || request !== generation) return;
+        const pending = buffered;
+        buffered = null;
+        if (error || !data) return;
         const merged = new Map((data as ChatRow[]).map((row) => [row.id, row]));
-        for (const row of buffered.values()) merged.set(row.id, row);
+        for (const row of pending?.values() ?? []) merged.set(row.id, row);
         setChats([...merged.values()]);
       });
     };
@@ -130,7 +133,7 @@ export function MatchChat({
         (payload) => {
           const row = payload.new as ChatRow;
           if (cancelled || !allowChannel(row.channel)) return;
-          buffered.set(row.id, row);
+          buffered?.set(row.id, row);
           setChats((prev) => prev.some((chat) => chat.id === row.id) ? prev : [...prev, row]);
         },
       )
