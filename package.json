@@ -6,10 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\" && node scripts/canon-guard.mjs && npm run test:privacy && npm run test:admin",
+    "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\" && node scripts/canon-guard.mjs && npm run test:privacy && npm run test:admin && npm run test:game",
     "test:privacy": "node --import tsx --test scripts/owner-routes.test.ts scripts/discord-pkce.test.ts scripts/gemini-scope.test.ts scripts/gemini-batch-scope.test.ts scripts/muel-admin-access.test.ts scripts/muel-member-left-admin.test.ts scripts/muel-web-admin-contract.test.ts",
     "typecheck": "tsc --noEmit",
-    "test:admin": "node --import tsx --test scripts/admin-auth.test.ts"
+    "test:admin": "node --import tsx --test scripts/admin-auth.test.ts",
+    "test:game": "node --import tsx --test scripts/game-phase-clock.test.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.121",

@@ -123,8 +123,6 @@ export type PlayerSummary = {
   circleChat?: boolean;
   /** AI 용병 플레이어 여부 (ADR-005). */
   isAi?: boolean;
-  /** AI 프로바이더 — 'chatgpt' | 'gemini' | 'claude'. AI 토큰 브랜드/라벨에 쓰인다. */
-  aiProvider?: string | null;
   /**
    * 본인 전용 동적 멀티타깃 보너스(뷰 target_bonus) — 로건 부서진 펜던트 3+ 시 +2 등.
    * 타인 행은 null(능력 한도는 비밀). NightPhase 가 능력 지정 한도에 더한다.
@@ -217,15 +215,12 @@ export async function kickPlayer(
   );
 }
 
-export async function inviteAi(
-  matchId: string,
-  gameJwt: string,
-): Promise<{ player: PlayerSummary }> {
-  return postJson<{ matchId: string }, { player: PlayerSummary }>(
-    "match-invite-ai",
-    { matchId },
-    { gameJwt },
-  );
+export async function inviteAi(matchId: string, gameJwt: string, count = 1): Promise<{ players: PlayerSummary[] }> {
+  return postJson<{ matchId: string; count: number }, { players: PlayerSummary[] }>("match-invite-ai", { matchId, count }, { gameJwt });
+}
+
+export async function removeAllAi(matchId: string, gameJwt: string): Promise<{ success: boolean }> {
+  return postJson<{ matchId: string; all: true }, { success: boolean }>("match-remove-ai", { matchId, all: true }, { gameJwt });
 }
 
 export async function removeAi(

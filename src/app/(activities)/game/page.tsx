@@ -96,7 +96,8 @@ function GameShell({ session }: { session: ActivitySession }) {
   const instanceId = session.activityContext.instanceId;
   const guildId = session.activityContext.guildId;
   const matchId = match?.id ?? null;
-  const { players, events, currentPhase } = useMatchRealtime({ gameJwt, matchId, setMatch });
+  const live = match !== null && !["lobby", "ended", "aborted"].includes(match.status);
+  const { players, events, currentPhase } = useMatchRealtime({ gameJwt, matchId, live, setMatch });
   const myPlayer = players.find((player) => player.userId === userId) ?? null;
   const phaseEndsAt = currentPhase && !currentPhase.endedAt ? currentPhase.expectedEndedAt : null;
 
@@ -348,6 +349,14 @@ function GameShell({ session }: { session: ActivitySession }) {
   };
   const phaseProps = { match, players, myPlayer, gameJwt, events };
 
+  if (live && !currentPhase) {
+    return (
+      <GameFrame status="night_resolve" {...playerFrame}>
+        <StatusBlock title="결과 집계 중..." detail="서버의 현재 단계를 다시 확인하고 있습니다." />
+      </GameFrame>
+    );
+  }
+
   if (match.status === "night_resolve") {
     return (
       <GameFrame status="night_resolve" {...playerFrame}>
@@ -394,7 +403,7 @@ function GameShell({ session }: { session: ActivitySession }) {
   if (match.status === "lobby") {
     return (
       <GameFrame status="lobby" keyArt="dim">
-        <LobbyPhase session={session} match={match} players={lobbyPlayers} myPlayer={myPlayer} gameJwt={gameJwt} onLeave={returnToLanding} />
+        <LobbyPhase session={session} match={match} players={lobbyPlayers} seatedPlayers={players} myPlayer={myPlayer} gameJwt={gameJwt} onLeave={returnToLanding} />
       </GameFrame>
     );
   }
