@@ -280,7 +280,7 @@ function GameShell({ session }: { session: ActivitySession }) {
       <GameFrame keyArt>
         <StatusBlock
           title="입장 실패"
-          detail={boot.message}
+          detail={`${boot.message} 기존 참가 여부를 확인하기 전에는 새 방을 만들 수 없어요.`}
           actions={[
             {
               label: "다시 시도",
@@ -289,9 +289,6 @@ function GameShell({ session }: { session: ActivitySession }) {
                 setRetryNonce((n) => n + 1);
               },
             },
-            ...(gameJwt && channelId
-              ? [{ label: "로비 목록으로", onClick: () => void returnToLanding() }]
-              : []),
           ]}
         />
       </GameFrame>

@@ -133,7 +133,7 @@ export type PlayerSummary = {
 };
 
 export async function resolveMatch(
-  input: { discordChannelId?: string | null; instanceId?: string | null },
+  input: { discordChannelId: string; instanceId?: string | null },
   gameJwt: string,
 ): Promise<MatchSummary | null> {
   return postJson<typeof input, MatchSummary | null>("match-resolve", input, { gameJwt });
