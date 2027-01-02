@@ -68,6 +68,8 @@ export type BotFeatures = {
   /** Counts only. Question text and who suggested it stay in Discord. */
   questions: { ready: number; pending: number };
   announcements: Announcement[];
+  /** Server policy: false means preparing, not an empty or disabled schedule. */
+  announcementsEditable: boolean;
 };
 
 export type PostableChannel = {

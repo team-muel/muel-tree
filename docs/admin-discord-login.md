@@ -31,7 +31,9 @@ rows its Discord commands write:
 | --- | --- | --- |
 | 환영 인사 | `muel_welcome_configs` | `/환영` |
 | 오늘의 질문 | `muel_qotd_configs` | `/오늘의질문` |
-| 반복 공지 | `muel_announcements` | `/반복공지` |
+| 반복 공지 (웹 편집 준비 중) | `muel_announcements` | `/반복공지` |
+
+Recurring notice web editing is **OFF by default** (`MUEL_ADMIN_RECURRING_NOTICES_ENABLED` must be exactly `true` to activate). Keep it unset until the atomic edit/claim migration, fenced Bot deployment and paired Tree fix are independently verified and approved. The panel shows 준비 중; the server refuses every announcement mutation before reading/writing announcements, and omits announcement data from the view. This does not switch off Discord commands or the real scheduler. Welcome and QOTD remain editable once normal panel authentication is ready.
 
 - The change shape is `botSettingsChangeSchema` in
   `src/config/bot-settings.ts`; the guild id comes only from the path and

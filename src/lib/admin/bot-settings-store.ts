@@ -18,6 +18,12 @@ import { getServerSupabase } from "@/lib/server-supabase";
 
 export class BotSettingsConflict extends Error {}
 export class AnnouncementLimitReached extends Error {}
+export class AnnouncementEditingDisabled extends Error {}
+
+/** Server-only opt-in after the atomic scheduler/DB contract is deployed. */
+export function announcementEditingEnabled(): boolean {
+  return process.env.MUEL_ADMIN_RECURRING_NOTICES_ENABLED === "true";
+}
 
 const WELCOME = "muel_welcome_configs";
 const QOTD = "muel_qotd_configs";
@@ -100,10 +106,11 @@ export async function readFeatures(guildId: string): Promise<BotFeatures> {
     check(error, "list announcements");
     return ((data ?? []) as AnnouncementRow[]).map(toAnnouncement);
   };
+  const announcementsEditable = announcementEditingEnabled();
   const [welcome, qotd, ready, pending, announcements] = await Promise.all([
-    readWelcome(guildId), readQotd(guildId), count("approved"), count("pending"), list(),
+    readWelcome(guildId), readQotd(guildId), count("approved"), count("pending"), announcementsEditable ? list() : Promise.resolve([]),
   ]);
-  return { welcome, qotd, questions: { ready, pending }, announcements };
+  return { welcome, qotd, questions: { ready, pending }, announcements, announcementsEditable };
 }
 
 /** One row per guild: insert only if there was none, update only if unchanged. */
@@ -190,6 +197,7 @@ async function createAnnouncement(guildId: string, actorId: string, values: Reco
 
 /** Apply one validated change. The caller has checked the channel and role. */
 export async function applyChange(guildId: string, actorId: string, change: BotSettingsChange): Promise<void> {
+  if (change.kind.startsWith("announcement.") && !announcementEditingEnabled()) throw new AnnouncementEditingDisabled();
   if (change.kind === "welcome") {
     return saveConfig(WELCOME, guildId, change.expectedUpdatedAt, {
       channel_id: change.channelId, enabled: change.enabled, set_by_user_id: actorId,

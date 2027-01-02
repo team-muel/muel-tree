@@ -3,6 +3,8 @@ import { BotSettingsChange, BotSettingsView, PostableChannel, botSettingsChange 
 import { AdminContext, requireAdminGuild } from "@/lib/admin/guard";
 import {
   AnnouncementLimitReached,
+  AnnouncementEditingDisabled,
+  announcementEditingEnabled,
   BotSettingsConflict,
   applyChange,
   readAnnouncement,
@@ -119,11 +121,16 @@ export async function PUT(req: NextRequest, { params }: Params) {
   const parsed = botSettingsChange.safeParse(body);
   if (!parsed.success) return finish(adminJson({ error: "invalid_change" }, 400));
 
+  if (parsed.data.kind.startsWith("announcement.") && !announcementEditingEnabled()) {
+    return finish(adminJson({ error: "announcement_preparing" }, 409));
+  }
+
   try {
     const refused = await refusal(guard.context, parsed.data);
     if (refused) return finish(refused);
     await applyChange(guild.id, session.actorId, parsed.data);
   } catch (error) {
+    if (error instanceof AnnouncementEditingDisabled) return finish(adminJson({ error: "announcement_preparing" }, 409));
     if (error instanceof BotSettingsConflict) return finish(adminJson({ error: "conflict" }, 409));
     if (error instanceof AnnouncementLimitReached) return finish(adminJson({ error: "announcement_limit" }, 409));
     console.error("[admin] bot settings save failed", error instanceof Error ? error.message : "unknown");

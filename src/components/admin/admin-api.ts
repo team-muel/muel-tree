@@ -20,6 +20,7 @@ const ERRORS: Record<string, string> = {
   channel_not_in_guild: "고른 채널을 찾을 수 없어요. 새로고침한 뒤 다시 골라 주세요.",
   role_not_in_guild: "고른 역할을 찾을 수 없어요. 새로고침한 뒤 다시 골라 주세요.",
   bot_permissions_unknown: "이 채널에서 Muel의 권한을 확인하지 못해 저장하지 않았어요. 잠시 후 다시 시도해 주세요.",
+  announcement_preparing: "반복 공지 웹 편집은 준비 중이에요. Discord에서 관리해 주세요.",
   announcement_limit: "반복 공지는 서버당 10개까지예요. 안 쓰는 공지를 먼저 지워 주세요.",
 };
 
