@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { noteServerTime, overdueRefetchDelayMs, serverOffsetMs } from "@/lib/game/phase-clock";
 import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { clearGameSupabase, getGameSupabase } from "@/lib/game/client";
 
@@ -22,13 +23,16 @@ export type MatchPhase = {
 type Options = {
   gameJwt: string | null;
   matchId: string | null;
+  live: boolean;
   setMatch: Dispatch<SetStateAction<MatchSummary | null>>;
 };
 
-export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
+export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) {
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
   const [events, setEvents] = useState<MatchEvent[]>([]);
   const [currentPhase, setCurrentPhase] = useState<MatchPhase | null>(null);
+
+  const refreshAllRef = useRef<(() => Promise<unknown>) | null>(null);
 
   // Scope local state to the active match before rendering the new match.
   const [previousMatchId, setPreviousMatchId] = useState(matchId);
@@ -101,17 +105,25 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
             typeof data.expected_ended_at === "string" ? data.expected_ended_at : null,
           endedAt: typeof data.ended_at === "string" ? data.ended_at : null,
         });
-      } else if (!cancelled && !error) {
-        setCurrentPhase(null);
       }
+      // A temporarily absent open phase means server aggregation is in progress.
     }
+
+    let refreshInFlight: Promise<unknown> | null = null;
+    const refreshAll = () => {
+      if (refreshInFlight) return refreshInFlight;
+      refreshInFlight = Promise.all([refreshMatch(), refreshPlayers(), refreshEvents(), refreshPhase()]).finally(() => { refreshInFlight = null; });
+      return refreshInFlight;
+    };
+    refreshAllRef.current = refreshAll;
 
     const channel = supabase
       .channel(`mafia-match-${matchId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "mafia", table: "matches", filter: `id=eq.${matchId}` },
-        () => {
+        (payload) => {
+          noteServerTime(payload.commit_timestamp);
           void Promise.all([refreshMatch(), refreshPhase()]);
         },
       )
@@ -136,8 +148,9 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
           filter: `match_id=eq.${matchId}`,
         },
         (payload) => {
+          noteServerTime(payload.commit_timestamp);
           const row = payload.new as MatchEvent;
-          setEvents((current) => [row, ...current].slice(0, 20));
+          setEvents((current) => current.some((e) => e.id === row.id) ? current : [row, ...current].slice(0, 20));
         },
       )
       .on(
@@ -148,27 +161,51 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
           table: "match_phases",
           filter: `match_id=eq.${matchId}`,
         },
-        () => {
+        (payload) => {
+          noteServerTime(payload.commit_timestamp);
           void refreshPhase();
         },
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
-          void Promise.all([
-            refreshMatch(),
-            refreshPlayers(),
-            refreshEvents(),
-            refreshPhase(),
-          ]);
+          void refreshAll();
         }
       });
 
+    const catchUp = () => {
+      if (document.visibilityState === "visible") void refreshAll();
+    };
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("online", catchUp);
+    void refreshAll();
+
     return () => {
       cancelled = true;
+      refreshAllRef.current = null;
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("online", catchUp);
       void supabase.removeChannel(channel);
       clearGameSupabase();
     };
   }, [gameJwt, matchId, setMatch]);
+
+  const expectedEndedAt = currentPhase?.expectedEndedAt ?? null;
+  useEffect(() => {
+    const target = expectedEndedAt ? Date.parse(expectedEndedAt) : NaN;
+    if (!live || !Number.isFinite(target)) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempt = 0;
+    const schedule = (delay: number) => {
+      timer = setTimeout(async () => {
+        try { await refreshAllRef.current?.(); } finally {
+          if (!cancelled) schedule(overdueRefetchDelayMs(++attempt));
+        }
+      }, delay);
+    };
+    schedule(Math.max(0, target - (Date.now() + serverOffsetMs())) + overdueRefetchDelayMs(0));
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [matchId, expectedEndedAt, live]);
 
   return { players, events, currentPhase };
 }
@@ -212,7 +249,6 @@ function mapPlayerRow(row: Record<string, unknown>): PlayerSummary {
     faction: typeof row.faction === "string" ? row.faction : null,
     circleChat: row.circle_chat === true,
     isAi: row.is_ai === true,
-    aiProvider: typeof row.ai_provider === "string" ? row.ai_provider : null,
     targetBonus: typeof row.target_bonus === "number" ? row.target_bonus : 0,
     dayTargetBonus: typeof row.day_target_bonus === "number" ? row.day_target_bonus : 0,
   };

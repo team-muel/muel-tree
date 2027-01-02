@@ -96,7 +96,8 @@ function GameShell({ session }: { session: ActivitySession }) {
   const instanceId = session.activityContext.instanceId;
   const guildId = session.activityContext.guildId;
   const matchId = match?.id ?? null;
-  const { players, events, currentPhase } = useMatchRealtime({ gameJwt, matchId, setMatch });
+  const live = match !== null && !["lobby", "ended", "aborted"].includes(match.status);
+  const { players, events, currentPhase } = useMatchRealtime({ gameJwt, matchId, live, setMatch });
   const myPlayer = players.find((player) => player.userId === userId) ?? null;
   const phaseEndsAt = currentPhase && !currentPhase.endedAt ? currentPhase.expectedEndedAt : null;
 

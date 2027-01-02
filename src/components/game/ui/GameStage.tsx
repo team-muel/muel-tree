@@ -188,7 +188,6 @@ export function GameStage({
                 effects={isMe ? myEffects : undefined}
                 ready={p.ready}
                 isAi={p.isAi}
-                aiProvider={p.aiProvider}
                 onClick={
                   selectable
                     ? (canPick || (isMe && !excludeSelf))

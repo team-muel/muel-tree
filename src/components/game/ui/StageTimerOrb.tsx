@@ -13,13 +13,14 @@
  */
 
 import { useEffect, useRef } from "react";
+import { phaseCountdown } from "@/lib/game/phase-clock";
 import { useSecondClock } from "@/lib/second-clock";
 
 const SIZE = 62;
 
-function fmt(ms: number): string {
-  if (ms <= 0) return "0:00";
-  const s = Math.ceil(ms / 1000);
+function fmt(target: number, now: number): string {
+  const { stage, leftSec: s } = phaseCountdown(target, now);
+  if (stage !== "running") return "집계 중";
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
@@ -33,7 +34,7 @@ export function StageTimerOrb({ endsAt }: { endsAt?: string | null }) {
   // Clock is an external subscription; derive the label from the current deadline.
   const target = endsAt ? Date.parse(endsAt) : NaN;
   const now = useSecondClock(Number.isFinite(target));
-  const label = Number.isFinite(target) && now !== null ? fmt(target - now) : "";
+  const label = Number.isFinite(target) && now !== null ? fmt(target, now) : "";
 
   // 물리 루프.
   useEffect(() => {
@@ -163,7 +164,7 @@ export function StageTimerOrb({ endsAt }: { endsAt?: string | null }) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      aria-label={`남은 시간 ${label} — 차고 놀 수 있어요`}
+      aria-label={label === "집계 중" ? "결과 집계 중" : `남은 시간 ${label} — 차고 놀 수 있어요`}
       style={{ width: SIZE, height: SIZE }}
       className="absolute left-0 top-0 z-20 flex cursor-grab touch-none select-none items-center justify-center rounded-full border border-amber-300/40 bg-slate-950/90 text-amber-50 shadow-[0_4px_18px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.25)] transition-transform active:scale-95 active:cursor-grabbing"
     >

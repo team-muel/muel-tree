@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { phaseCountdown, noteServerTime, resetServerTime, serverOffsetMs, overdueRefetchDelayMs } from "../src/lib/game/phase-clock";
+import { aiMark } from "../src/lib/game/ai-mark";
+test("server deadline only yields display states", () => {
+  assert.deepEqual(phaseCountdown(10000, 9000, 0), { stage: "running", leftSec: 1 });
+  assert.deepEqual(phaseCountdown(10000, 10000, 0), { stage: "closing", leftSec: 0 });
+  assert.deepEqual(phaseCountdown(10000, 15000, 0), { stage: "waiting", leftSec: 0 });
+});
+test("clock chooses least delayed sample and ignores invalid time", () => {
+  resetServerTime();
+  noteServerTime("bad", 0);
+  noteServerTime(new Date(5000).toISOString(), 1000);
+  noteServerTime(new Date(6000).toISOString(), 3500);
+  assert.equal(serverOffsetMs(), 4000);
+  assert.deepEqual(phaseCountdown(6000, 2000), { stage: "closing", leftSec: 0 });
+  resetServerTime();
+  assert.equal(serverOffsetMs(), 0);
+});
+test("overdue read-only refresh backs off after five attempts", () => {
+  assert.deepEqual(Array.from({length: 7}, (_, i) => overdueRefetchDelayMs(i)), [3000,3000,3000,3000,3000,15000,15000]);
+});
+test("mercenary marks are numbered and distinct", () => {
+  const marks = Array.from({length: 11}, (_, i) => aiMark("용병 " + (i + 1)));
+  assert.deepEqual(marks.map(m => m.glyph), Array.from({length: 11}, (_, i) => String(i+1)));
+  assert.equal(new Set(marks.map(m => m.bg)).size, 11);
+});
