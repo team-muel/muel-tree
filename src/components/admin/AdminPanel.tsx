@@ -147,7 +147,7 @@ export function AdminPanel() {
       <Shell>
         <h1 className="text-3xl font-bold">Muel 관리 패널</h1>
         <p className="mt-3 max-w-xl leading-relaxed text-ink/70">
-          Discord로 로그인하면 관리하는 서버의 환영 인사, 오늘의 질문, 반복 공지를 여기서 바꿀 수 있어요.
+          Discord로 로그인하면 관리하는 서버의 편집 가능한 환영 인사와 오늘의 질문 설정을 확인할 수 있어요. 반복 공지 웹 편집은 별도로 준비하며 서버 화면에서 이용 가능 여부를 안내해요.
         </p>
         {(error || me.sessionStoreUnavailable) && (
           <Alert>{error ? LOGIN_ERROR[error] ?? "로그인하지 못했어요. 다시 시도해 주세요." : LOGIN_ERROR.auth_store_unavailable}</Alert>

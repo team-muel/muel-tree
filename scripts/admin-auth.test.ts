@@ -11,6 +11,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only";
 delete process.env.MUEL_DISCORD_BOT_TOKEN;
 delete process.env.MUEL_ADMIN_ORIGIN;
 delete process.env.NEXT_PUBLIC_SITE_URL;
+delete process.env.MUEL_ADMIN_RECURRING_NOTICES_ENABLED;
 
 const ADMIN_GUILD = "111111111111111111";
 const MEMBER_GUILD = "222222222222222222";
@@ -1130,6 +1131,11 @@ test("invite links ask only for what the features use and name the server", asyn
 
 // ── Settings muel-bot reads ─────────────────────────────────────────────────
 
+function withRecurringNotices(t: { after: Function }) {
+  process.env.MUEL_ADMIN_RECURRING_NOTICES_ENABLED = "true";
+  t.after(() => { delete process.env.MUEL_ADMIN_RECURRING_NOTICES_ENABLED; });
+}
+
 const settingsUrl = (guildId: string) => `https://app.invalid/api/admin/guilds/${guildId}/bot-settings`;
 
 async function botSettings(cookie: string, guildId = ADMIN_GUILD) {
@@ -1178,6 +1184,7 @@ test("bot settings: nothing is read or written for anyone but a live admin of a 
 
 test("bot settings: reads the bot's tables without exposing who set them or other servers", async t => {
   withBotToken(t);
+  withRecurringNotices(t);
   const db = new FakeDb();
   installFetch(t, db, botDiscord());
   const { cookie } = await sessionCookie();
@@ -1253,6 +1260,7 @@ test("bot settings: welcome and question saves match the bot's rows and never ov
 
 test("bot settings: announcements stay in their server, within the limit, and never ping everyone", async t => {
   withBotToken(t);
+  withRecurringNotices(t);
   const db = new FakeDb();
   installFetch(t, db, botDiscord());
   const { cookie } = await sessionCookie();
@@ -1290,6 +1298,7 @@ test("bot settings: announcements stay in their server, within the limit, and ne
 
 test("bot settings: moving an announcement to a time that just passed does not post it late", async t => {
   withBotToken(t);
+  withRecurringNotices(t);
   // Saturday 2027-01-02 16:10 in Seoul.
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
   const db = new FakeDb();
@@ -1318,6 +1327,7 @@ test("bot settings: moving an announcement to a time that just passed does not p
 
 test("bot settings: concurrent announcement update conflict (409) does not write a skip row", async t => {
   withBotToken(t);
+  withRecurringNotices(t);
   // Saturday 2027-01-02 16:10 in Seoul.
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
   const db = new FakeDb();
@@ -1353,6 +1363,7 @@ test("bot settings: concurrent announcement update conflict (409) does not write
 
 test("bot settings: atomic edit RPC failure keeps schedule and skip ledger unchanged", async t => {
   withBotToken(t);
+  withRecurringNotices(t);
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-02T07:10:00Z") });
   const db = new FakeDb();
   installFetch(t, db, botDiscord());
@@ -1382,4 +1393,31 @@ test("bot settings: atomic edit RPC failure keeps schedule and skip ledger uncha
   assert.equal(stored.post_hour, 16);
   assert.equal(db.rows("muel_scheduled_runs").length, 1);
   assert.equal(pending.attempts, 3);
+});
+
+test("bot settings: recurring notices default to preparing, all mutation kinds are denied, other features still work", async t => {
+  withBotToken(t);
+  const db = new FakeDb();
+  installFetch(t, db, botDiscord());
+  const { cookie } = await sessionCookie();
+  db.failTables.add("muel_announcements");
+  const before = await botSettings(cookie);
+  assert.equal(before.status, 200);
+  const view = await before.json();
+  assert.equal(view.features.announcementsEditable, false);
+  assert.deepEqual(view.features.announcements, []);
+  for (const input of [
+    { kind: "announcement.create", ...announcement },
+    { kind: "announcement.update", id: 8, expectedUpdatedAt: STORED_AT, ...announcement },
+    { kind: "announcement.enabled", id: 8, expectedUpdatedAt: STORED_AT, enabled: true },
+    { kind: "announcement.delete", id: 8, expectedUpdatedAt: STORED_AT },
+  ]) assert.deepEqual(await change(cookie, input), { status: 409, body: { error: "announcement_preparing" } });
+  assert.equal(db.rows("muel_announcements").length, 0);
+  assert.equal(db.rows("muel_scheduled_runs").length, 0);
+  const welcome = await change(cookie, { kind: "welcome", channelId: CHANNEL_ID, enabled: true, expectedUpdatedAt: null });
+  assert.equal(welcome.status, 200);
+  assert.equal(welcome.body.features.announcementsEditable, false);
+  const qotd = await change(cookie, { kind: "qotd", channelId: CHANNEL_ID, enabled: true, hour: 20, minute: 0, openThread: false, expectedUpdatedAt: null });
+  assert.equal(qotd.status, 200);
+  assert.equal(qotd.body.features.announcementsEditable, false);
 });

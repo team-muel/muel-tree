@@ -50,6 +50,9 @@ export function BotSettings({ initial, loginHref }: { initial: BotSettingsView; 
       }
       return { ok: true, notice: { tone: "ok", text: "저장했어요. 새로고침하면 바뀐 값이 보여요." } };
     }
+    if (result.data?.error === "announcement_preparing") {
+      setFeatures(prev => ({ ...prev, announcements: [], announcementsEditable: false }));
+    }
     if (result.data?.error === "conflict") {
       // Someone changed it meanwhile. Load that version so a second save is a
       // knowing choice, and leave what was typed alone.
@@ -74,11 +77,18 @@ export function BotSettings({ initial, loginHref }: { initial: BotSettingsView; 
   return (
     <div>
       <h2 className="text-2xl font-bold">{initial.guild.name}</h2>
-      <p className="mt-1 text-sm text-ink/65">Discord에서 /환영, /오늘의질문, /반복공지로 바꾸는 설정과 같아요.</p>
+      <p className="mt-1 text-sm text-ink/65">편집 가능한 항목은 Discord 명령과 같은 설정이에요. 준비 중인 항목은 Discord에서 관리해 주세요.</p>
       <div className="mt-6 space-y-5">
         <WelcomeCard {...shared} value={features.welcome} />
         <QotdCard {...shared} value={features.qotd} questions={features.questions} />
-        <AnnouncementsCard {...shared} rows={features.announcements} roles={initial.roles} />
+        {features.announcementsEditable ? (
+          <AnnouncementsCard {...shared} rows={features.announcements} roles={initial.roles} />
+        ) : (
+          <section className="rounded-3xl border border-ink/15 bg-white p-5 sm:p-6" aria-label="반복 공지 준비 중">
+            <h3 className="text-xl font-bold">반복 공지 · 준비 중</h3>
+            <p className="mt-2 text-sm text-ink/70">웹 편집은 아직 준비 중이에요. 기존 반복 공지의 실행은 바뀌지 않으며, 지금은 Discord의 /반복공지에서 관리해 주세요.</p>
+          </section>
+        )}
       </div>
     </div>
   );
