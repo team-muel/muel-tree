@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { noteServerTime, overdueRefetchDelayMs, resetServerTime, serverOffsetMs } from "@/lib/game/phase-clock";
 import type { MatchSummary, PlayerSummary } from "@/lib/game/api";
 import { clearGameSupabase, getGameSupabase } from "@/lib/game/client";
 
@@ -22,13 +23,16 @@ export type MatchPhase = {
 type Options = {
   gameJwt: string | null;
   matchId: string | null;
+  live: boolean;
   setMatch: Dispatch<SetStateAction<MatchSummary | null>>;
 };
 
-export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
+export function useMatchRealtime({ gameJwt, matchId, live, setMatch }: Options) {
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
   const [events, setEvents] = useState<MatchEvent[]>([]);
   const [currentPhase, setCurrentPhase] = useState<MatchPhase | null>(null);
+
+  const refreshAllRef = useRef<(() => Promise<unknown>) | null>(null);
 
   // Scope local state to the active match before rendering the new match.
   const [previousMatchId, setPreviousMatchId] = useState(matchId);
@@ -43,6 +47,7 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
     if (!gameJwt || !matchId) return;
 
     let cancelled = false;
+    resetServerTime();
     const supabase = getGameSupabase(gameJwt);
 
     async function refreshPlayers() {
@@ -69,7 +74,9 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
       }
     }
 
+    let bufferedEvents: Map<string, MatchEvent> | null = null;
     async function refreshEvents() {
+      bufferedEvents = new Map();
       const { data, error } = await supabase
         .schema("mafia")
         .from("match_events")
@@ -77,12 +84,18 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
         .eq("match_id", matchId)
         .order("created_at", { ascending: false })
         .limit(20);
+      const pending = bufferedEvents;
+      bufferedEvents = null;
       if (!cancelled && !error) {
-        setEvents((data ?? []) as MatchEvent[]);
+        const merged = new Map(((data ?? []) as MatchEvent[]).map((row) => [row.id, row]));
+        for (const row of pending?.values() ?? []) merged.set(row.id, row);
+        setEvents([...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 20));
       }
     }
 
+    let phaseRequest = 0;
     async function refreshPhase() {
+      const request = ++phaseRequest;
       const { data, error } = await supabase
         .schema("mafia")
         .from("match_phases")
@@ -93,7 +106,7 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
         .order("started_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!cancelled && !error && data) {
+      if (!cancelled && request === phaseRequest && !error && data) {
         setCurrentPhase({
           phaseType: String(data.phase_type),
           phaseNumber: Number(data.phase_number),
@@ -101,18 +114,44 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
             typeof data.expected_ended_at === "string" ? data.expected_ended_at : null,
           endedAt: typeof data.ended_at === "string" ? data.ended_at : null,
         });
-      } else if (!cancelled && !error) {
-        setCurrentPhase(null);
       }
+      // A temporarily absent open phase means server aggregation is in progress.
     }
+
+    // Serialize each read independently; changes arriving mid-flight force a trailing read.
+    // A transient rejection neither escapes the realtime callback nor disables future refreshes.
+    const coalesced = (read: () => Promise<void>) => {
+      let running: Promise<void> | null = null;
+      let dirty = false;
+      return () => {
+        dirty = true;
+        if (!running) running = (async () => {
+          try {
+            while (dirty && !cancelled) {
+              dirty = false;
+              try { await read(); } catch { /* Next event or overdue poll retries. */ }
+            }
+          } finally { running = null; }
+        })();
+        return running;
+      };
+    };
+    const readMatch = coalesced(refreshMatch);
+    const readPlayers = coalesced(refreshPlayers);
+    const readEvents = coalesced(refreshEvents);
+    const readPhase = coalesced(refreshPhase);
+    const refreshAll = () => Promise.all([readMatch(), readPlayers(), readEvents(), readPhase()]);
+    refreshAllRef.current = refreshAll;
 
     const channel = supabase
       .channel(`mafia-match-${matchId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "mafia", table: "matches", filter: `id=eq.${matchId}` },
-        () => {
-          void Promise.all([refreshMatch(), refreshPhase()]);
+        (payload) => {
+          if (cancelled) return;
+          noteServerTime(payload.commit_timestamp);
+          if (!cancelled) void Promise.all([readMatch(), readPhase()]);
         },
       )
       .on(
@@ -124,7 +163,7 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
           filter: `match_id=eq.${matchId}`,
         },
         () => {
-          void refreshPlayers();
+          if (!cancelled) void readPlayers();
         },
       )
       .on(
@@ -136,8 +175,10 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
           filter: `match_id=eq.${matchId}`,
         },
         (payload) => {
+          noteServerTime(payload.commit_timestamp);
           const row = payload.new as MatchEvent;
-          setEvents((current) => [row, ...current].slice(0, 20));
+          bufferedEvents?.set(row.id, row);
+          setEvents((current) => current.some((e) => e.id === row.id) ? current : [row, ...current].slice(0, 20));
         },
       )
       .on(
@@ -148,27 +189,60 @@ export function useMatchRealtime({ gameJwt, matchId, setMatch }: Options) {
           table: "match_phases",
           filter: `match_id=eq.${matchId}`,
         },
-        () => {
-          void refreshPhase();
+        (payload) => {
+          noteServerTime(payload.commit_timestamp);
+          if (!cancelled) void readPhase();
         },
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
-          void Promise.all([
-            refreshMatch(),
-            refreshPlayers(),
-            refreshEvents(),
-            refreshPhase(),
-          ]);
+          void refreshAll();
         }
       });
 
+    const catchUp = () => {
+      if (document.visibilityState === "visible") void refreshAll();
+    };
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("online", catchUp);
+    // A quiet Realtime connection must not leave lobby/player state stale. Also bridges
+    // staged publication changes; visible-view reads remain the only source of player rows.
+    const playerPoll = setInterval(() => {
+      if (document.visibilityState === "visible") void readPlayers();
+    }, 15_000);
+    void refreshAll();
+
     return () => {
       cancelled = true;
+      resetServerTime();
+      refreshAllRef.current = null;
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("online", catchUp);
+      clearInterval(playerPoll);
       void supabase.removeChannel(channel);
       clearGameSupabase();
     };
   }, [gameJwt, matchId, setMatch]);
+
+  const expectedEndedAt = currentPhase?.expectedEndedAt ?? null;
+  useEffect(() => {
+    const target = expectedEndedAt ? Date.parse(expectedEndedAt) : NaN;
+    if (!live || !matchId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempt = 0;
+    const schedule = (delay: number) => {
+      timer = setTimeout(async () => {
+        try { await refreshAllRef.current?.(); } catch {
+          // A transient read failure must not stop later catch-up attempts.
+        } finally {
+          if (!cancelled) schedule(overdueRefetchDelayMs(++attempt));
+        }
+      }, delay);
+    };
+    schedule((Number.isFinite(target) ? Math.max(0, target - (Date.now() + serverOffsetMs())) : 0) + overdueRefetchDelayMs(0));
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [matchId, expectedEndedAt, live]);
 
   return { players, events, currentPhase };
 }
@@ -212,7 +286,6 @@ function mapPlayerRow(row: Record<string, unknown>): PlayerSummary {
     faction: typeof row.faction === "string" ? row.faction : null,
     circleChat: row.circle_chat === true,
     isAi: row.is_ai === true,
-    aiProvider: typeof row.ai_provider === "string" ? row.ai_provider : null,
     targetBonus: typeof row.target_bonus === "number" ? row.target_bonus : 0,
     dayTargetBonus: typeof row.day_target_bonus === "number" ? row.day_target_bonus : 0,
   };

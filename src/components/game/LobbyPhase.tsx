@@ -14,6 +14,7 @@ import {
   kickPlayer,
   leaveMatch,
   removeAi,
+  removeAllAi,
   resolveNeutralMode,
   setReady,
   startMatch,
@@ -28,12 +29,15 @@ import { BottomSheet } from "@/components/game/ui/BottomSheet";
 import { SettingsSheet } from "@/components/game/ui/SettingsSheet";
 import { PaceSettings } from "@/components/game/ui/PaceSettings";
 import { RoleCodex } from "@/components/game/ui/RoleCodex";
+import { mercenaryCapacity } from "@/lib/game/ai-mark";
 import { useDisplay } from "@/lib/game/display";
 
 type LobbyPhaseProps = {
   session: ActivitySession;
   match: MatchSummary;
   players: PlayerSummary[];
+  /** Unfiltered DB snapshot for server-equivalent capacity; Discord presence is visual only. */
+  seatedPlayers?: PlayerSummary[];
   myPlayer: PlayerSummary | null;
   gameJwt: string;
   onLeave: () => void | Promise<void>;
@@ -76,7 +80,7 @@ function hostName(players: PlayerSummary[], hostUserId: string | null): string {
 }
 
 // session 은 시그니처 호환을 위해 props 에 남아 있다 (내 정보는 myPlayer/무대 토큰이 표시).
-export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: LobbyPhaseProps) {
+export function LobbyPhase({ match, players, seatedPlayers = players, myPlayer, gameJwt, onLeave }: LobbyPhaseProps) {
   const [readyPending, setReadyPending] = useState(false);
   const [startPending, setStartPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -84,6 +88,8 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
   const [confirmKick, setConfirmKick] = useState<string | null>(null);
   const [leavePending, setLeavePending] = useState(false);
   const [neutralPending, setNeutralPending] = useState(false);
+  const [dialoguePending, setDialoguePending] = useState(false);
+  const [dialogueConfirmed, setDialogueConfirmed] = useState<{ matchId: string; previousSettings: MatchSummary['settings']; value: boolean } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const [aiRemoving, setAiRemoving] = useState<string | null>(null);
@@ -103,10 +109,29 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
   const everyoneReady = nonHost.every((p) => p.ready);
   const canStart = enoughPlayers && notTooMany && everyoneReady;
 
-  // AI 용병 (ADR-005) — 사람이 부족할 때 자리를 채운다. 최대 3(서로 다른 모델).
+  // AI 용병 (ADR-005) — 빈자리를 채운다.
   const aiPlayers = players.filter((p) => p.isAi);
-  const MAX_AI = 3;
-  const canInviteAi = !!isHost && aiPlayers.length < MAX_AI && total < maxPlayers;
+  const openSeats = mercenaryCapacity(seatedPlayers.length, seatedPlayers.filter((p) => p.isAi).length, maxPlayers);
+  const canInviteAi = !!isHost && openSeats > 0;
+
+  const serverDialogue = match.settings.aiDialogue === undefined || match.settings.aiDialogue === true;
+  const aiDialogue = dialogueConfirmed?.matchId === match.id && match.settings === dialogueConfirmed.previousSettings
+    ? dialogueConfirmed.value : serverDialogue;
+  async function setDialogue(enabled: boolean) {
+    if (!gameJwt || !match.id || !isHost || dialoguePending || neutralPending || enabled === aiDialogue) return;
+    setActionError(null);
+    setDialoguePending(true);
+    try {
+      const result = await updateMatchSettings(match.id, { aiDialogue: enabled }, gameJwt);
+      const confirmed = result.match.settings.aiDialogue;
+      if (confirmed !== enabled) throw new Error("AI 용병 대화 설정을 확인하지 못했어요.");
+      setDialogueConfirmed({ matchId: match.id, previousSettings: match.settings, value: confirmed });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "설정 변경 실패");
+    } finally {
+      setDialoguePending(false);
+    }
+  }
 
   // 중립(파스아) 등장 모드 (M3-1, 결정 잠금 #2). auto = 존재를 알 수 없는 확률 등장.
   // 등장 자격(8인+)은 최소 시작 인원과 일치 — playerCount.min 단일 출처.
@@ -129,7 +154,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
       : null;
 
   async function setNeutral(mode: NeutralMode) {
-    if (!gameJwt || !match.id || neutralPending || mode === neutralMode) return;
+    if (!gameJwt || !match.id || neutralPending || dialoguePending || mode === neutralMode) return;
     setActionError(null);
     setNeutralPending(true);
     try {
@@ -160,22 +185,22 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
     }
   }
 
-  async function addAi() {
-    if (!gameJwt || !match.id || aiPending) return;
+  async function addAi(count: number) {
+    if (!gameJwt || !match.id || aiPending || aiRemoving || !canInviteAi) return;
     setActionError(null);
     setAiPending(true);
     try {
-      await inviteAi(match.id, gameJwt);
+      await inviteAi(match.id, gameJwt, count);
       // 반영은 match_players realtime 구독이 해준다.
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "AI 영입 실패");
+      setActionError(err instanceof Error ? err.message : "용병 영입 실패");
     } finally {
       setAiPending(false);
     }
   }
 
   async function dropAi(userId: string) {
-    if (!gameJwt || !match.id || aiRemoving) return;
+    if (!gameJwt || !match.id || aiRemoving || aiPending || !isHost) return;
     setActionError(null);
     setAiRemoving(userId);
     try {
@@ -185,6 +210,15 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
     } finally {
       setAiRemoving(null);
     }
+  }
+
+  async function dropAllAi() {
+    if (!gameJwt || !match.id || aiRemoving || aiPending || !isHost) return;
+    setActionError(null);
+    setAiRemoving("all");
+    try { await removeAllAi(match.id, gameJwt); }
+    catch (err) { setActionError(err instanceof Error ? err.message : "용병 내보내기 실패"); }
+    finally { setAiRemoving(null); }
   }
 
   async function doKick(userId: string) {
@@ -215,19 +249,20 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
         <div className="rounded-md border border-white/10 bg-black/20 p-3">
           <div className="flex items-center justify-between">
             <span className="text-xs uppercase tracking-widest text-white/35">AI 용병</span>
-            <span className="text-xs text-white/40">{aiPlayers.length} / {MAX_AI}</span>
+            <span className="text-xs text-white/40">{aiPlayers.length}명</span>
           </div>
           <p className="mt-1 text-xs leading-5 text-white/40">
-            사람이 부족할 때 자리를 채웁니다. 데려올 때마다 ChatGPT·Gemini·Claude 중 하나가 랜덤으로 옵니다.
+            혼자서는 최대 11명, 사람 둘 이상이면 최대 3명의 용병을 데려올 수 있어요.
           </p>
           {aiPlayers.length > 0 ? (
-            <div className="mt-2 space-y-1.5">
+            <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
               {aiPlayers.map((p) => (
                 <div key={p.userId} className="flex items-center justify-between gap-2 text-sm">
                   <span className="truncate text-white/75">{p.displayName}</span>
                   <button
                     type="button"
-                    disabled={!gameJwt || aiRemoving === p.userId}
+                    disabled={!gameJwt || aiRemoving !== null || aiPending}
+                    aria-label={`${p.displayName} 내보내기`}
                     onClick={() => dropAi(p.userId)}
                     className="rounded-sm border border-white/15 px-2 py-0.5 text-xs text-white/55 transition-colors hover:bg-white/8 disabled:opacity-40"
                   >
@@ -239,18 +274,16 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
           ) : null}
           <button
             type="button"
-            disabled={!gameJwt || !canInviteAi || aiPending}
-            onClick={addAi}
+            disabled={!gameJwt || !canInviteAi || aiPending || aiRemoving !== null}
+            onClick={() => addAi(openSeats)}
             className="mt-2 w-full rounded-md border border-indigo-300/25 bg-indigo-400/10 px-3 py-2 text-sm text-indigo-100 transition-colors hover:bg-indigo-400/15 disabled:opacity-40"
           >
-            {aiPending
-              ? "데려오는 중..."
-              : aiPlayers.length >= MAX_AI
-                ? "AI 최대 영입됨"
-                : !canInviteAi
-                  ? "자리가 가득 찼어요"
-                  : "참가자 데려오기"}
+            {aiPending ? "데려오는 중..." : openSeats === 0 ? "더 영입할 수 없어요" : `빈자리 모두 채우기 (${openSeats}명)`}
           </button>
+          <div className="mt-1.5 flex gap-1.5">
+            <button type="button" disabled={!gameJwt || !canInviteAi || aiPending || aiRemoving !== null} onClick={() => addAi(1)} className="flex-1 rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/60 disabled:opacity-40">한 명만 데려오기</button>
+            {aiPlayers.length > 1 ? <button type="button" disabled={!gameJwt || aiPending || aiRemoving !== null} onClick={dropAllAi} className="flex-1 rounded-md border border-white/15 px-3 py-1.5 text-xs text-white/60 disabled:opacity-40">{aiRemoving === "all" ? "내보내는 중..." : "모두 내보내기"}</button> : null}
+          </div>
         </div>
       ) : null}
 
@@ -310,7 +343,7 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
                 <button
                   key={mode}
                   type="button"
-                  disabled={!gameJwt || neutralPending || (mode !== "auto" && !neutralEligible)}
+                  disabled={!gameJwt || neutralPending || dialoguePending || (mode !== "auto" && !neutralEligible)}
                   aria-pressed={neutralMode === mode}
                   onClick={() => setNeutral(mode)}
                   className={`rounded border px-2 py-0.5 text-xs transition-colors disabled:opacity-40 ${
@@ -334,6 +367,21 @@ export function LobbyPhase({ match, players, myPlayer, gameJwt, onLeave }: Lobby
             ? "자동: 중립(파스아)이 나올지 아무도 모릅니다. 방장은 강제로 켜거나 끌 수 있어요."
             : `중립은 ${minPlayers}인부터 등장할 수 있어요. 그 전까지는 자동(미등장)입니다.`}
         </p>
+      </div>
+
+      <div className="rounded-md border border-white/10 bg-black/20 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm text-white/75">AI 용병 대화</span>
+          {isHost ? (
+            <button type="button" role="switch" aria-label="AI 용병 대화" aria-checked={aiDialogue}
+              disabled={!gameJwt || dialoguePending || neutralPending}
+              onClick={() => setDialogue(!aiDialogue)}
+              className="rounded border border-white/15 px-3 py-1 text-xs text-white/75 disabled:opacity-40">
+              {dialoguePending ? "변경 중…" : aiDialogue ? "켜짐" : "꺼짐"}
+            </button>
+          ) : <span className="text-xs text-white/55">{aiDialogue ? "켜짐" : "꺼짐"}</span>}
+        </div>
+        <p className="mt-1.5 text-xs leading-5 text-white/35">용병의 공개 토론과 최후 반론을 켜거나 끕니다. 외부 AI에 대화를 전송하지 않으며, 투표·밤 행동은 계속합니다.</p>
       </div>
 
       <PaceSettings

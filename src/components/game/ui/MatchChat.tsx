@@ -8,6 +8,7 @@
  * 사망자 영혼('dead') 메시지는 "영혼" 표식으로 구분 — 산 자에겐 애초에 도착하지 않는다.
  */
 
+import { aiMark } from "@/lib/game/ai-mark";
 import { useEffect, useRef, useState } from "react";
 import type { PlayerSummary } from "@/lib/game/api";
 import { sendChat } from "@/lib/game/api";
@@ -23,18 +24,12 @@ type ChatRow = {
   created_at?: string;
 };
 
-// AI 용병 브랜드 마크(PlayerToken 과 동일 톤) — 채팅 아바타도 로비 토큰처럼 정체를 드러낸다.
-const AI_CHAT_VIS: Record<string, { glyph: string; bg: string }> = {
-  chatgpt: { glyph: "✺", bg: "#10a37f" },
-  gemini: { glyph: "✦", bg: "#3b82f6" },
-  claude: { glyph: "✳", bg: "#d97757" },
-};
 
 // 채팅 행 왼쪽 프로필 사진(로비 Discord 아바타 토큰과 같은 방식): 아바타 → AI 브랜드 → 이니셜.
 // onClick 이 있으면 누를 수 있는 버튼(정체 추측 시트 열기) — hover 링으로 어포던스.
 function ChatAvatar({ player, onClick }: { player?: PlayerSummary; onClick?: () => void }) {
   const name = player?.displayName ?? "?";
-  const aiVis = player?.isAi && player.aiProvider ? AI_CHAT_VIS[player.aiProvider] ?? null : null;
+  const aiVis = player?.isAi ? aiMark(player.displayName) : null;
   const base = "h-7 w-7 shrink-0 overflow-hidden rounded-full border border-white/15 text-[0.6875rem] font-semibold";
   const inner = player?.avatarUrl ? (
     <img src={player.avatarUrl} alt="" className={`${base} object-cover`} />
@@ -110,17 +105,25 @@ export function MatchChat({
 
     const allowChannel = (c?: string) => !channels || (typeof c === "string" && channels.includes(c));
 
-    let query = supabase
-      .schema("mafia")
-      .from("match_chats")
-      .select("*")
-      .eq("match_id", matchId);
-    if (channels && channels.length > 0) query = query.in("channel", channels);
-    query
-      .order("created_at", { ascending: true })
-      .then(({ data }) => {
-        if (!cancelled && data) setChats(data as ChatRow[]);
+    // Reconnect snapshot plus events arriving while the fetch is in flight.
+    let generation = 0;
+    let buffered: Map<string, ChatRow> | null = null;
+    const loadChats = () => {
+      const request = ++generation;
+      buffered = new Map();
+      let query = supabase.schema("mafia").from("match_chats").select("*").eq("match_id", matchId);
+      if (channels && channels.length > 0) query = query.in("channel", channels);
+      void query.order("created_at", { ascending: true }).then(({ data, error }) => {
+        if (cancelled || request !== generation) return;
+        const pending = buffered;
+        buffered = null;
+        if (error || !data) return;
+        const merged = new Map((data as ChatRow[]).map((row) => [row.id, row]));
+        for (const row of pending?.values() ?? []) merged.set(row.id, row);
+        setChats([...merged.values()]);
       });
+    };
+    loadChats();
 
     const channel = supabase
       .channel(`match-chat-${matchId}-${topicId}`)
@@ -129,10 +132,14 @@ export function MatchChat({
         { event: "INSERT", schema: "mafia", table: "match_chats", filter: `match_id=eq.${matchId}` },
         (payload) => {
           const row = payload.new as ChatRow;
-          if (allowChannel(row.channel)) setChats((prev) => [...prev, row]);
+          if (cancelled || !allowChannel(row.channel)) return;
+          buffered?.set(row.id, row);
+          setChats((prev) => prev.some((chat) => chat.id === row.id) ? prev : [...prev, row]);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") loadChats();
+      });
 
     return () => {
       cancelled = true;
